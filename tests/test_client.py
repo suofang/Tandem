@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,11 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tandem.sources import Asset
 from tandem.store import Store
-from tandem.worker import start_worker
+from tandem.worker import instance_lock, start_worker
 
 
 class FileFixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        gate = getattr(self.server, "release", None)
+        if gate is not None:
+            gate.wait()
         self.send_response(200)
         self.send_header("Content-Length", "5")
         self.end_headers()
@@ -52,3 +56,39 @@ class ClientTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
                 server.server_close()
+
+
+    @unittest.skipUnless(os.environ.get("TDM_TEST_ENGINE"), "requires a compiled tdm")
+    def test_compiled_desktop_bridge_starts_a_detached_download(self):
+        command = [os.environ["TDM_TEST_ENGINE"]]
+        with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), FileFixture) as server:
+            home = Path(tmp)
+            store = Store(home)
+            server.release = threading.Event()
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                [task_id] = store.enqueue("hf", "test/repo", home, [
+                    Asset("file.txt", f"http://127.0.0.1:{server.server_port}/file", 5)])
+                env = os.environ | {"TDM_HOME": tmp}
+                message = {"id": 1, "method": "tasks", "params": {}}
+                result = subprocess.run([*command, "_desktop_api"], check=True, capture_output=True,
+                                        input=json.dumps(message) + "\n", text=True, env=env, timeout=30)
+                self.assertEqual(json.loads(result.stdout)["value"]["queue"][0]["id"], task_id)
+                # Release the file only after the bridge has exited. Its worker must still be alive.
+                server.release.set()
+                until = time.monotonic() + 15
+                while store.state(task_id) not in {"done", "failed"} and time.monotonic() < until:
+                    time.sleep(0.05)
+                self.assertEqual(store.state(task_id), "done", store.tasks())
+                self.assertEqual((home / "file.txt").read_bytes(), b"hello")
+            finally:
+                server.release.set()
+                server.shutdown()
+                thread.join()
+                until = time.monotonic() + 10
+                while time.monotonic() < until:
+                    with instance_lock(home / "worker.lock") as idle:
+                        if idle:
+                            break
+                    time.sleep(0.1)

@@ -6,7 +6,7 @@ version="$("$python_bin" -c 'from tandem import __version__; print(__version__)'
 arch="$(uname -m)"
 case "$arch" in x86_64) electron_arch=x64 ;; arm64) electron_arch=arm64 ;; *) exit 1 ;; esac
 
-bash packaging/engine.sh
+"$python_bin" packaging/build_engine.py
 npm --prefix desktop run styles
 (cd desktop && CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder --mac --dir "--$electron_arch")
 root="$(mktemp -d build/macos-root.XXXXXX)"

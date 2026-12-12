@@ -7,7 +7,7 @@ arch="$(dpkg --print-architecture)"
 glibc="$(getconf GNU_LIBC_VERSION | cut -d ' ' -f 2)"
 case "$arch" in amd64) electron_arch=x64 ;; arm64) electron_arch=arm64 ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac
 
-bash packaging/engine.sh
+"$python_bin" packaging/build_engine.py
 npm --prefix desktop run styles
 (cd desktop && npx --no-install electron-builder --linux --dir "--$electron_arch")
 unpacked="build/electron/linux-unpacked"

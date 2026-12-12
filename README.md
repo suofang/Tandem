@@ -61,6 +61,9 @@ tdm settings --set workers=6
 
 ## 开发与构建
 
+Nuitka 将 Python 下载引擎和命令行编译成单文件 `tdm`。Electron 安装包携带同一个二进制。构建工具链需要 Linux 的 GCC 或 Clang 与 Python 开发头文件、Windows 的 Visual Studio C++ 工具，或 macOS 的 Xcode Command Line Tools。
+
+
 ```bash
 python -m pip install . -r packaging/requirements.txt
 python -m unittest discover -s tests -v
@@ -75,11 +78,15 @@ npm --prefix desktop test
 - 发布前在 `pyproject.toml`、`tandem/__init__.py` 和 `desktop/package.json` 更新版本号，更新 npm 锁文件并运行测试。
 
   ```bash
-  git tag -a v0.2.0 -m 'Tandem 0.2.0'
-  git push origin v0.2.0
+  git tag -a v0.2.1 -m 'Tandem 0.2.1'
+  git push origin v0.2.1
   ```
 
 选型与开发计划见 [设计记录](docs/design.md)。
+
+## 0.2.1
+
+- `tdm` 和桌面下载引擎统一使用 Nuitka 打包。构建时会验证桌面进程退出后，后台下载仍能完成。
 
 ## 0.2.0
 

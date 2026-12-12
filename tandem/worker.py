@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import http.client
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -40,23 +41,18 @@ def instance_lock(path):
 
 
 def start_worker(store, idle_seconds=8):
-    frozen = getattr(sys, "frozen", False)
-    if frozen:
-        executable = Path(sys.executable)
-        cli = executable.parent / ("tdm.exe" if os.name == "nt" else "tdm")
-        if executable.stem.casefold() != "tdm":
-            if sys.platform == "darwin" and not cli.exists():
-                cli = executable.parent.parent / "Resources" / "tdm"
-            if cli.exists():
-                executable = cli
-        command = [str(executable)]
+    compiled = globals().get("__compiled__")
+    if compiled:
+        launcher = compiled.original_argv0 or sys.argv[0]
+        command = [shutil.which(launcher) or str(Path(launcher).resolve())]
     else:
         command = [sys.executable, "-m", "tandem"]
     options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
     environment = os.environ | {"TDM_HOME": str(store.home)}
-    if frozen:
-        environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    if compiled:
+        # The detached worker starts its own onefile bootstrap and extraction.
+        environment.pop("NUITKA_ONEFILE_PARENT", None)
     process = subprocess.Popen([*command, "_worker", str(idle_seconds)],
                                env=environment,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
