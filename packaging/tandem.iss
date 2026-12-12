@@ -15,14 +15,15 @@ WizardStyle=modern
 ChangesEnvironment=yes
 
 [Files]
-Source: "..\dist\Tandem.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\tdm.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\electron\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\build\engine\tdm.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Tasks]
 Name: cli; Description: "Add tdm to my PATH"
 
 [Icons]
 Name: "{group}\Tandem"; Filename: "{app}\Tandem.exe"
+Name: "{autodesktop}\Tandem"; Filename: "{app}\Tandem.exe"
 
 [Code]
 procedure UpdatePath(Adding: Boolean);

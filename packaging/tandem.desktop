@@ -1,8 +1,9 @@
 [Desktop Entry]
 Name=Tandem
 Comment=Model and dataset download manager
-Exec=tdm gui
+Exec=tandem
 Icon=tandem
 Terminal=false
 Type=Application
 Categories=Network;FileTransfer;
+StartupWMClass=Tandem

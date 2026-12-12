@@ -53,7 +53,7 @@ def parser():
 
     settings = sub.add_parser("settings", help="Show or change local settings")
     settings.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
-    sub.add_parser("gui", help="Open the desktop interface")
+    sub.add_parser("tui", help="Open the interactive terminal interface")
     return root
 
 
@@ -92,9 +92,9 @@ def wait_for_tasks(store, ids=None, json_output=False):
 
 
 def run(args):
-    if args.command == "gui":
-        from .gui import main as gui_main
-        gui_main()
+    if args.command == "tui":
+        from .tui import main as tui_main
+        tui_main()
         return 0
     store = Store()
     if args.command == "search":
@@ -150,6 +150,11 @@ def run(args):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if not args and sys.stdin.isatty() and sys.stdout.isatty():
+        args = ["tui"]
+    if args[:1] == ["_desktop_api"]:
+        from .desktop_api import stdio_main
+        return stdio_main()
     if args[:1] == ["_worker"]:
         work(Store(), float(args[1]))
         return 0

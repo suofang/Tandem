@@ -1,0 +1,33 @@
+{
+  "name": "tandem",
+  "productName": "Tandem",
+  "version": "0.2.0",
+  "description": "Model and dataset download manager",
+  "author": "Tandem contributors",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/suofang/Tandem.git" },
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "styles": "node -e \"require('node:fs').copyFileSync('node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2', 'assets/icons.woff2')\" && tailwindcss -i ./ui/input.css -o ./ui/styles.css --minify",
+    "start": "npm run styles && electron .",
+    "test": "node --test *.test.cjs"
+  },
+  "devDependencies": {
+    "@phosphor-icons/web": "2.1.2",
+    "@tailwindcss/cli": "4.3.5",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "tailwindcss": "4.3.5"
+  },
+  "build": {
+    "appId": "io.tandem.downloads",
+    "directories": { "output": "../build/electron" },
+    "files": ["main.cjs", "engine.cjs", "preload.cjs", "tray.cjs", "ui/index.html",
+      "ui/app.js", "ui/styles.css", "assets/*"],
+    "extraResources": [{ "from": "../build/engine", "to": ".", "filter": ["tdm", "tdm.exe"] }],
+    "mac": { "category": "public.app-category.utilities", "icon": "assets/icon.png" },
+    "win": { "icon": "assets/icon.png", "executableName": "Tandem" },
+    "linux": { "category": "Utility", "icon": "assets/icon.png", "executableName": "tandem" }
+  }
+}

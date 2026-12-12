@@ -4,14 +4,19 @@
 
 ## 快速开始
 
-在 Linux 上安装 [GitHub Releases](https://github.com/suofang/Tandem/releases) 中的 `.deb` 后，从应用菜单打开 **Tandem**，或运行 `tdm gui`。安装包面向构建平台的 Linux 发行版及更新版本。Windows 和 macOS 可用对应平台的脚本构建安装包。
+从 [GitHub Releases](https://github.com/suofang/Tandem/releases) 下载平台安装包，安装后打开 **Tandem** 图标进入独立桌面窗口。在终端运行 `tdm` 或 `tdm tui` 打开交互式终端界面。
 
-从源码启动需要 Python 3.11+ 和 Tk。Debian/Ubuntu 上使用系统 Python 时，可安装 `python3-tk` 和中文字幕所需的 `fonts-noto-cjk`。
+最小化桌面窗口后，点击系统托盘图标可以恢复窗口，打开托盘菜单可查看下载队列和进度。选择「退出 Tandem」会关闭桌面应用，已启动的下载由独立进程继续处理。Linux 的托盘显示依赖桌面环境提供系统托盘，例如 GNOME 的 AppIndicator 扩展。
+
+从源码运行需安装 Python 3.11+ 和 Node.js 22.12+：
 
 ```bash
 python -m pip install .
-tdm gui
+npm ci --prefix desktop
+npm --prefix desktop start
 ```
+
+桌面界面使用 HTML5 + Tailwind CSS 和 Electron 独立窗口。终端界面使用 Textual。两者共用原有本地任务、历史和设置数据。
 
 ### 命令行
 
@@ -57,22 +62,30 @@ tdm settings --set workers=6
 ## 开发与构建
 
 ```bash
+python -m pip install . -r packaging/requirements.txt
 python -m unittest discover -s tests -v
-python -m pip install -r packaging/requirements.txt
+npm ci --prefix desktop
+npm --prefix desktop test
 ```
 
 - Linux amd64 等构建架构：`bash packaging/linux.sh`，生成 `.deb` 和独立命令。构建机的 glibc 版本决定安装包的最低依赖。
 - Windows x64：安装 Inno Setup 6，运行 `powershell -ExecutionPolicy Bypass -File packaging/windows.ps1`，生成安装程序。
 - macOS：在相应架构上运行 `bash packaging/macos.sh`，生成 `.pkg`。面向外部发布时需要签名和公证。
 - 推送 `vX.Y.Z` 标签后，GitHub Actions 分别构建 Linux、Windows、macOS 安装包，全部成功后发布到对应 GitHub Release。下载页同时提供 SHA-256 校验文件。
-- 发布前在 `pyproject.toml` 和 `tandem/__init__.py` 更新版本号，并运行测试。
+- 发布前在 `pyproject.toml`、`tandem/__init__.py` 和 `desktop/package.json` 更新版本号，更新 npm 锁文件并运行测试。
 
   ```bash
-  git tag -a v0.1.0 -m 'Tandem 0.1.0'
-  git push origin v0.1.0
+  git tag -a v0.2.0 -m 'Tandem 0.2.0'
+  git push origin v0.2.0
   ```
 
 选型与开发计划见 [设计记录](docs/design.md)。
+
+## 0.2.0
+
+- 独立 H5 桌面窗口、系统托盘及实时下载进度。
+- `tdm` 进入 TUI。原有脚本式子命令继续可用。
+- 桌面壳包含 Chromium。仅需要终端操作时，可使用独立的 `tdm` 二进制。
 
 ## 0.1.0 范围
 

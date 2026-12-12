@@ -5,3 +5,7 @@ build/
 dist/
 *.egg-info/
 *.spec
+
+node_modules/
+desktop/ui/styles.css
+desktop/assets/icons.woff2

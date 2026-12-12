@@ -1,0 +1,43 @@
+import asyncio
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from textual.widgets import Button, DataTable, Input, TabbedContent
+
+from tandem.sources import Asset, Ref, Result
+from tandem.store import Store
+from tandem.tui import FilePicker, TandemTUI
+
+
+class TerminalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_search_to_download_without_desktop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "state")
+            store.configure({"destination": str(Path(tmp) / "output")})
+            app = TandemTUI(store)
+            resource = Result("hf", "model", "test/repo", "Example", "https://huggingface.co/test/repo")
+            file = Asset("README.md", "https://example.com/readme", 42)
+            with patch("tandem.desktop_api.catalog_for") as catalog, \
+                    patch("tandem.desktop_api.resolve_input", return_value=(Ref("hf", "model", "test/repo"), [file])), \
+                    patch("tandem.service.start_worker"):
+                catalog.return_value.search.return_value = ([resource], {})
+                async with app.run_test(size=(110, 33)) as pilot:
+                    app.query_one("#query", Input).value = "test/repo"
+                    await pilot.press("enter")
+                    await self.until(lambda: app.query_one("#results", DataTable).row_count == 1)
+                    await pilot.press("enter")
+                    await self.until(lambda: isinstance(app.screen, FilePicker))
+                    await self.until(lambda: not app.screen.query_one("#queue-files", Button).disabled)
+                    await pilot.click("#queue-files")
+                    await self.until(lambda: not isinstance(app.screen, FilePicker))
+                    self.assertEqual(app.query_one("#pages", TabbedContent).active, "queue")
+                    self.assertEqual(store.tasks(history=False)[0]["path"], "README.md")
+
+    async def until(self, predicate):
+        for _ in range(75):
+            if predicate():
+                return
+            await asyncio.sleep(.025)
+        self.fail("Timed out waiting for the terminal interface.")

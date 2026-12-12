@@ -5,31 +5,40 @@ python_bin="${PYTHON:-python3}"
 version="$("$python_bin" -c 'from tandem import __version__; print(__version__)')"
 arch="$(dpkg --print-architecture)"
 glibc="$(getconf GNU_LIBC_VERSION | cut -d ' ' -f 2)"
-python_lib="$("$python_bin" -c 'import sys; print(sys.base_prefix + "/lib")')"
-export LD_LIBRARY_PATH="$python_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-pkg="build/deb"
-"$python_bin" -m PyInstaller --noconfirm --clean --onefile --name tdm packaging/entrypoint.py
-env -u LD_LIBRARY_PATH dist/tdm --version
-env -u LD_LIBRARY_PATH dist/tdm --help >/dev/null
+case "$arch" in amd64) electron_arch=x64 ;; arm64) electron_arch=arm64 ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac
 
-install -Dm755 dist/tdm "$pkg/usr/bin/tdm"
+bash packaging/engine.sh
+npm --prefix desktop run styles
+(cd desktop && npx --no-install electron-builder --linux --dir "--$electron_arch")
+unpacked="build/electron/linux-unpacked"
+if [[ "$arch" == "arm64" ]]; then unpacked="build/electron/linux-arm64-unpacked"; fi
+pkg="$(mktemp -d build/deb.XXXXXX)"
+package="dist/Tandem-${version}-linux-${arch}.deb"
+trap 'rm -rf "$pkg"; rm -f "$package.partial"' EXIT
+install -d -m755 "$pkg/opt/Tandem" "$pkg/usr/bin" "$pkg/DEBIAN"
+cp -a "$unpacked/." "$pkg/opt/Tandem/"
+ln -s /opt/Tandem/tandem "$pkg/usr/bin/tandem"
+ln -s /opt/Tandem/resources/tdm "$pkg/usr/bin/tdm"
 install -Dm644 packaging/tandem.desktop "$pkg/usr/share/applications/tandem.desktop"
-install -Dm644 packaging/tandem.png "$pkg/usr/share/icons/hicolor/256x256/apps/tandem.png"
-install -d -m755 "$pkg/DEBIAN"
+install -Dm644 desktop/assets/icon.png "$pkg/usr/share/icons/hicolor/512x512/apps/tandem.png"
 chmod -R a+rX "$pkg"
-chmod 755 "$pkg" "$pkg/DEBIAN"
+chmod 755 "$pkg"
+# The Chromium setuid sandbox is needed on systems without unprivileged user namespaces.
+chmod 4755 "$pkg/opt/Tandem/chrome-sandbox"
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: tandem-download
 Version: $version
 Architecture: $arch
 Maintainer: Tandem contributors
-Depends: libc6 (>= $glibc), libx11-6, libxft2, libfontconfig1, libxext6
+Depends: libc6 (>= $glibc), libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libxtst6, libnotify4, xdg-utils
 Recommends: fonts-noto-cjk | fonts-wqy-zenhei
 Section: net
 Priority: optional
 Description: Tandem model and dataset download manager
- Search model and dataset catalogs and manage background downloads
- from the Tandem desktop interface or the tdm command.
+ Download models and datasets from the Tandem graphical application
+ or the tdm command and interactive terminal interface.
 CONTROL
-dpkg-deb --root-owner-group --build "$pkg" "dist/Tandem-${version}-linux-${arch}.deb"
-cp dist/tdm "dist/tdm-${version}-linux-${arch}"
+mkdir -p dist
+DPKG_DEB_THREADS_MAX=2 dpkg-deb -Zzstd -z9 --root-owner-group --build "$pkg" "$package.partial"
+mv "$package.partial" "$package"
+cp build/engine/tdm "dist/tdm-${version}-linux-${arch}"

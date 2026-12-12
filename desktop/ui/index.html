@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Tandem</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body class="min-h-screen bg-paper text-ink">
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="../assets/icon.png" width="34" height="34" alt="">
+        <span>Tandem</span>
+      </div>
+      <button id="direct" class="button button-primary sidebar-create"><i aria-hidden="true" class="ph ph-plus"></i>直接下载</button>
+      <nav aria-label="工作区" class="nav-grid">
+        <button class="nav-item" data-page="discover" aria-current="page"><i aria-hidden="true" class="ph ph-compass"></i>资源库</button>
+        <button class="nav-item" data-page="queue"><i aria-hidden="true" class="ph ph-download-simple"></i>下载队列<span id="nav-count" class="nav-count" hidden></span></button>
+        <button class="nav-item" data-page="history"><i aria-hidden="true" class="ph ph-clock-counter-clockwise"></i>下载历史</button>
+      </nav>
+      <button class="nav-item sidebar-settings" data-page="settings"><i aria-hidden="true" class="ph ph-sliders-horizontal"></i>设置</button>
+      <div class="connection"><span class="status-dot"></span><span id="connection-label">本地下载服务</span></div>
+    </aside>
+    <main class="workspace">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">资源库</h1>
+          <p id="page-description">跨平台搜索模型与数据集。</p>
+        </div>
+      </header>
+      <section id="discover-page" aria-label="资源库">
+        <form id="search-form" class="search-box">
+          <i aria-hidden="true" class="ph ph-magnifying-glass"></i>
+          <input id="query" type="search" placeholder="搜索模型或数据集" aria-label="搜索模型或数据集" required>
+          <kbd class="hidden sm:inline">Ctrl K</kbd>
+          <button class="button button-primary" type="submit">搜索</button>
+        </form>
+        <div class="filter-row">
+          <div class="segments" aria-label="资源类型">
+            <button type="button" data-kind="" aria-pressed="true">全部</button>
+            <button type="button" data-kind="model" aria-pressed="false">模型</button>
+            <button type="button" data-kind="dataset" aria-pressed="false">数据集</button>
+          </div>
+          <label class="select-wrap"><i aria-hidden="true" class="ph ph-globe-simple"></i>
+            <select id="source" aria-label="选择来源">
+              <option value="">全部来源</option>
+              <option value="hf">Hugging Face</option>
+              <option value="ms">ModelScope</option>
+              <option value="civitai">Civitai</option>
+              <option value="ollama">Ollama</option>
+              <option value="kaggle">Kaggle</option>
+            </select><i aria-hidden="true" class="ph ph-caret-down select-caret"></i>
+          </label>
+        </div>
+        <div class="section-line">
+          <h2>搜索结果</h2>
+          <span id="result-status" role="status"></span>
+        </div>
+        <details id="search-errors" class="notice" hidden><summary>部分来源未响应</summary><ul></ul></details>
+        <div id="results" class="surface" aria-live="polite">
+          <div class="empty">
+            <span class="empty-icon"><i aria-hidden="true" class="ph ph-stack"></i></span>
+            <strong>查找资源</strong>
+            <p>输入关键词开始，或直接打开已知的仓库。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="queue-page" aria-label="下载队列" hidden>
+        <div id="queue-overview" class="surface overview">
+          <div class="overview-icon"><i aria-hidden="true" class="ph ph-download-simple"></i></div>
+          <div class="grow">
+            <h2 id="overview-title">暂无下载任务</h2>
+            <p id="overview-detail">选中资源文件后，下载进度会显示在这里。</p>
+            <progress id="overview-progress" max="100" hidden></progress>
+          </div>
+          <strong id="overview-percent"></strong>
+        </div>
+        <div class="section-line"><h2>当前任务</h2><span id="queue-count"></span></div>
+        <div id="queue-list" class="surface"></div>
+      </section>
+
+      <section id="history-page" aria-label="下载历史" hidden>
+        <div id="history-list" class="surface"></div>
+      </section>
+
+      <section id="settings-page" aria-label="设置" hidden>
+        <form id="settings-form">
+          <div class="surface settings-group">
+            <h2><i aria-hidden="true" class="ph ph-hard-drives"></i>下载设置</h2>
+            <label class="setting"><span>默认保存目录</span><div class="field-group"><input name="destination" aria-label="默认保存目录" required><button type="button" class="button button-quiet" data-folder="settings"><i aria-hidden="true" class="ph ph-folder-open"></i>选择</button></div></label>
+            <label class="setting"><span>并行下载数</span><input name="workers" type="number" min="1" max="16" required></label>
+          </div>
+          <div class="surface settings-group">
+            <h2><i aria-hidden="true" class="ph ph-globe-simple"></i>网络与镜像</h2>
+            <label class="setting"><span>地区策略</span><select name="region"><option value="auto">自动判断</option><option value="cn">国内镜像优先</option><option value="global">全球</option></select></label>
+            <label class="setting"><span>HTTP(S) 代理</span><input name="proxy" type="password" placeholder="可选"></label>
+            <label class="setting"><span>Hugging Face 镜像</span><input name="hf_mirror" type="url" placeholder="可选"></label>
+            <label class="setting"><span>Civitai 镜像</span><input name="civitai_mirror" type="url" placeholder="可选"></label>
+            <label class="setting"><span>Ollama 镜像</span><input name="ollama_mirror" type="url" placeholder="可选"></label>
+          </div>
+          <div class="settings-footer"><span id="settings-status" role="status"></span><button class="button button-primary">保存设置</button></div>
+        </form>
+      </section>
+      <p id="notification" role="status" hidden></p>
+    </main>
+  </div>
+
+  <dialog id="resource-dialog" aria-labelledby="dialog-title">
+    <form id="preview-form" class="dialog-shell">
+      <header class="dialog-header">
+        <div><h2 id="dialog-title">直接下载</h2><p id="dialog-subtitle">粘贴仓库 ID、来源链接或 Ollama 标签。</p></div>
+        <button class="button icon-button" type="button" data-close aria-label="关闭"><i aria-hidden="true" class="ph ph-x"></i></button>
+      </header>
+      <div class="dialog-body">
+        <div id="direct-fields" class="grid grid-cols-[minmax(0,1fr)_10rem] gap-3 max-sm:grid-cols-1">
+          <label class="stacked-field">资源名称或链接<input name="reference" placeholder="例如 Qwen/Qwen2.5-7B-Instruct" required></label>
+          <label class="stacked-field">来源<select name="source"><option value="">自动识别</option><option value="hf">Hugging Face</option><option value="ms">ModelScope</option><option value="civitai">Civitai</option><option value="ollama">Ollama</option><option value="kaggle">Kaggle</option></select></label>
+          <label class="stacked-field">资源类型<select name="kind"><option value="">自动识别</option><option value="model">模型</option><option value="dataset">数据集</option></select></label>
+        </div>
+        <div class="grid grid-cols-[10rem_minmax(0,1fr)_auto] items-end gap-3 max-sm:grid-cols-1">
+          <label class="stacked-field">版本 / 标签<input name="revision" placeholder="默认版本"></label>
+          <label class="stacked-field">路径正则<input name="pattern" placeholder="例如 \.safetensors$"></label>
+          <button class="button button-quiet" id="read-files" type="submit"><i aria-hidden="true" class="ph ph-funnel-simple"></i>读取文件</button>
+        </div>
+        <div id="file-results" class="file-results" hidden>
+          <div class="file-heading"><label><input id="check-all" type="checkbox"> 全选文件</label><span id="file-count"></span></div>
+          <div id="file-list"></div>
+        </div>
+        <label class="stacked-field">保存目录<span class="field-group"><input name="destination" aria-label="保存目录"><button type="button" class="button button-quiet" data-folder="preview"><i aria-hidden="true" class="ph ph-folder-open"></i>选择</button></span></label>
+        <label class="flat-option"><input name="flat" type="checkbox">直接保存到此目录</label>
+      </div>
+      <footer class="dialog-footer"><span id="file-status" role="status"></span><button id="download" class="button button-primary" type="button" disabled><i aria-hidden="true" class="ph ph-download-simple"></i>下载所选</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>

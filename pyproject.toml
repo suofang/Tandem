@@ -4,15 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tandem-download"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tandem, a model and dataset download manager"
 requires-python = ">=3.11"
+dependencies = ["textual==8.2.8"]
 
 [project.scripts]
 tdm = "tandem.cli:main"
-
-[project.gui-scripts]
-tandem = "tandem.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["tandem*"]
