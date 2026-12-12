@@ -86,7 +86,7 @@ def identify(raw, source="", kind="", revision=""):
                 exact_file = parts[2] in {"blob", "resolve", "file"}
                 revision = revision or parts[3]
                 path = "/".join(parts[4:])
-            elif source == "kaggle" and len(parts) > 2 and parts[2] == "versions":
+            elif source == "kaggle" and len(parts) > 3 and parts[2] == "versions":
                 revision = revision or parts[3]
     else:
         prefix, sep, name = value.partition(":")
@@ -95,7 +95,7 @@ def identify(raw, source="", kind="", revision=""):
                 raise ValueError("The name prefix does not match the selected source.")
             source, value = prefix.lower(), name
     if not source:
-        source = "civitai" if value.isdecimal() else "hf" if "/" in value else "ollama"
+        source = "civitai" if value.isdecimal() else "hf" if "/" in value or kind == "dataset" else "ollama"
     if source not in SOURCES:
         raise ValueError(f"Unknown source: {source}")
     kind = kind or ("dataset" if source == "kaggle" else "model")
@@ -247,12 +247,25 @@ class Catalog:
         endpoint = "datasets" if ref.kind == "dataset" else "models"
         route = "tree" if ref.kind == "dataset" else "files"
         revision = ref.revision or "master"
-        payload, _ = self.net.json(query(f"{MS}/api/v1/{endpoint}/{ref.name}/repo/{route}",
-                                         Revision=revision, Recursive="true"))
-        return [Asset(row["Path"], f"{MS}/{endpoint}/{ref.name}/resolve/"
-                      f"{quote(revision, safe='')}/{quote(row['Path'])}", row.get("Size"),
-                      row.get("Sha256") or "") for row in ms_data(payload)["Files"]
-                if row["Type"] == "blob"]
+        url = f"{MS}/api/v1/{endpoint}/{ref.name}/repo/{route}"
+        root = ref.path.rpartition("/")[0] if ref.exact_file else ref.path
+        options = {"Revision": revision, "Recursive": str(not ref.exact_file).lower(), "PageSize": 500}
+        if root:
+            options["Root"] = root
+        page = 1
+        processed = 0
+        assets = []
+        while True:
+            payload, _ = self.net.json(query(url, **options, PageNumber=page))
+            data = ms_data(payload)
+            rows = data["Files"] or []
+            assets.extend(Asset(row["Path"], f"{MS}/{endpoint}/{ref.name}/resolve/"
+                                f"{quote(revision, safe='')}/{quote(row['Path'])}", row.get("Size"),
+                                row.get("Sha256") or "") for row in rows if row["Type"] == "blob")
+            processed += len(rows)
+            if not rows or processed >= (data.get("TotalCount") or processed):
+                return assets
+            page += 1
 
     def _resolve_civitai(self, ref):
         if ref.revision:
@@ -306,7 +319,7 @@ class Catalog:
                 name = row["name"]
                 url = query(f"{KAGGLE}/api/v1/datasets/download/{ref.name}/{quote(name)}",
                             datasetVersionNumber=revision)
-                files.append(Asset(name, url))
+                files.append(Asset(name, url, row.get("totalBytes") or None))
             token = rows.get("nextPageToken")
             if not token:
                 return files

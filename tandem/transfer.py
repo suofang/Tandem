@@ -60,7 +60,8 @@ def download(asset, destination, network=None, progress=lambda *_: None, active=
             return
         raise FileExistsError(f"Existing file differs or cannot be verified: {destination}")
 
-    if part.exists() and complete(part):
+    previous = json.loads(metadata.read_text(encoding="utf-8")) if metadata.exists() else {}
+    if (part.exists() and (asset.sha256 or previous.get("url") == asset.url) and complete(part)):
         if not active():
             raise Paused()
         os.replace(part, destination)
@@ -68,7 +69,6 @@ def download(asset, destination, network=None, progress=lambda *_: None, active=
         progress(destination.stat().st_size, destination.stat().st_size)
         return
 
-    previous = json.loads(metadata.read_text(encoding="utf-8")) if metadata.exists() else {}
     offset = part.stat().st_size if part.exists() else 0
     if (previous and previous.get("url") != asset.url) or (
             offset and not asset.sha256 and not previous.get("validator")):
@@ -90,14 +90,23 @@ def download(asset, destination, network=None, progress=lambda *_: None, active=
         error.close()
         offset = 0
         response, target = network.open(asset.url)
+    def validator_for(headers):
+        etag = headers.get("ETag", "")
+        return etag if etag and not etag.startswith("W/") else headers.get("Last-Modified", "")
+
+    if offset and response.status == 206 and not asset.sha256:
+        validator = validator_for(response.headers)
+        if (previous.get("origin") != urlsplit(target).netloc
+                or (validator and validator != previous.get("validator"))):
+            response.close()
+            offset = 0
+            response, target = network.open(asset.url)
     with response:
         if response.status == 206:
             value = response.headers.get("Content-Range", "")
             match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", value)
             if not match or int(match[1]) != offset or int(match[2]) + 1 != int(match[3]):
                 raise OSError(f"Unexpected Content-Range: {value}")
-            if offset and not asset.sha256 and previous.get("origin") != urlsplit(target).netloc:
-                raise OSError("Resume origin changed. A fresh transfer is required.")
             total = int(match[3])
         elif response.status == 200:
             offset = 0
@@ -107,9 +116,7 @@ def download(asset, destination, network=None, progress=lambda *_: None, active=
             raise OSError(f"Unexpected download response: HTTP {response.status}")
         if asset.size is not None and total is not None and asset.size != total:
             raise OSError(f"Expected {asset.size} bytes, server advertised {total}")
-        validator = response.headers.get("ETag", "")
-        if validator.startswith("W/") or not validator:
-            validator = response.headers.get("Last-Modified", "")
+        validator = validator_for(response.headers)
         with part.open("ab" if offset else "wb") as output:
             staging.write_text(json.dumps({"url": asset.url, "validator": validator,
                                            "origin": urlsplit(target).netloc}), encoding="utf-8")

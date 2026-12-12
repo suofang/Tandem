@@ -37,7 +37,9 @@ class Store:
                     batch TEXT NOT NULL, manifest INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks(state, id);
-                CREATE INDEX IF NOT EXISTS tasks_by_batch ON tasks(batch, manifest, state);
+                CREATE TABLE IF NOT EXISTS dependencies (
+                    parent INTEGER NOT NULL, child INTEGER NOT NULL, PRIMARY KEY (parent, child)
+                );
             """)
 
     @contextmanager
@@ -79,9 +81,11 @@ class Store:
         paths = [(asset, safe_path(root, asset.path)) for asset in assets]
         ids = []
         batch = uuid4().hex
+        manifests = []
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for asset, destination in paths:
+                manifest = source == "ollama" and asset.path.startswith("manifests/")
                 key = str(destination).casefold()
                 existing = db.execute("SELECT * FROM tasks WHERE destination_key=?", (key,)).fetchone()
                 if existing:
@@ -90,6 +94,8 @@ class Store:
                     if str(destination) != existing["destination"] or not (same_url or same_bytes):
                         raise ValueError(f"Another resource already uses {destination}. Choose a different output folder.")
                     ids.append(existing["id"])
+                    if manifest:
+                        manifests.append(existing["id"])
                     if existing["state"] in {"paused", "failed"} or (
                             existing["state"] == "done" and not destination.is_file()):
                         db.execute("""UPDATE tasks SET state='queued', error='', updated=CURRENT_TIMESTAMP
@@ -100,18 +106,25 @@ class Store:
                                        total,state,batch,manifest)
                     VALUES (?,?,?,?,?,?,?,?,?,'queued',?,?)
                 """, (source, repo, asset.path, asset.url, str(destination), key, asset.size, asset.sha256,
-                      asset.size, batch, source == "ollama" and asset.path.startswith("manifests/")))
+                      asset.size, batch, manifest))
                 ids.append(inserted.lastrowid)
+                if manifest:
+                    manifests.append(inserted.lastrowid)
+            db.executemany("INSERT OR IGNORE INTO dependencies VALUES (?,?)",
+                           [(manifest, task) for manifest in manifests for task in ids if task not in manifests])
             db.commit()
         return ids
 
     def claim(self):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""SELECT * FROM tasks WHERE state='queued'
-                AND (manifest=0 OR NOT EXISTS (
-                    SELECT 1 FROM tasks AS blob WHERE blob.source='ollama' AND blob.manifest=0
-                    AND blob.state IN ('queued','running','pausing')
+            db.execute("""UPDATE tasks SET state='failed', error='An Ollama blob download failed.',
+                          updated=CURRENT_TIMESTAMP WHERE state='queued' AND manifest=1 AND EXISTS (
+                          SELECT 1 FROM dependencies JOIN tasks AS blob ON blob.id=dependencies.child
+                          WHERE dependencies.parent=tasks.id AND blob.state='failed')""")
+            row = db.execute("""SELECT * FROM tasks WHERE state='queued' AND (manifest=0 OR NOT EXISTS (
+                    SELECT 1 FROM dependencies JOIN tasks AS blob ON blob.id=dependencies.child
+                    WHERE dependencies.parent=tasks.id AND blob.state!='done'
                 )) ORDER BY id LIMIT 1""").fetchone()
             if row:
                 db.execute("UPDATE tasks SET state='running', updated=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))

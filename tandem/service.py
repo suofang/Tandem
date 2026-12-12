@@ -17,8 +17,21 @@ def catalog_for(store):
 
 
 def resolve_input(catalog, text, source="", kind="", revision="", pattern=""):
-    explicit = source or text.partition(":")[0] in CAPABILITIES or urlsplit(text).hostname in HOST_SOURCES
+    text = text.strip()
+    explicit = source or text.partition(":")[0].lower() in CAPABILITIES or urlsplit(text).hostname in HOST_SOURCES
     ref = identify(text, source, kind, revision)
+    if ref.source in {"hf", "ms", "kaggle"} and "/" not in ref.name:
+        return resolve_short_name(catalog, ref, ref.source if explicit else "", kind, pattern)
+    if not explicit and ref.source == "ollama" and not ref.revision:
+        try:
+            return ref, catalog.resolve(ref, pattern)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+        except ValueError as error:
+            if str(error) != "Invalid Ollama model name or tag.":
+                raise
+        return resolve_short_name(catalog, ref, "", kind, pattern)
     if explicit:
         kinds = [ref.kind]
         if not kind and "://" not in text and ref.source in {"hf", "ms"}:
@@ -63,6 +76,19 @@ def resolve_input(catalog, text, source="", kind="", revision="", pattern=""):
                     return result
     detail = f" ({failures[0]})" if failures else ""
     raise ValueError(f"No matching repository. Select the source or paste the repository URL{detail}.")
+
+
+def resolve_short_name(catalog, ref, source, kind, pattern):
+    results, errors = catalog.search(ref.name, source, kind, 30)
+    needle = ref.name.casefold()
+    matches = [row for row in results if needle in {row.title.casefold(),
+                row.name.rsplit("/", 1)[-1].casefold()}]
+    if len(matches) != 1:
+        detail = f" ({next(iter(errors.values()))})" if errors and not matches else ""
+        raise ValueError(f"No unique exact name match. Use a repository ID or a source URL{detail}.")
+    match = matches[0]
+    resolved = replace(ref, source=match.source, kind=match.kind, name=match.name)
+    return resolved, catalog.resolve(resolved, pattern)
 
 
 def enqueue(store, ref, assets, destination="", flat=False):

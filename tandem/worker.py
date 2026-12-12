@@ -40,7 +40,8 @@ def instance_lock(path):
 
 
 def start_worker(store, idle_seconds=8):
-    if getattr(sys, "frozen", False):
+    frozen = getattr(sys, "frozen", False)
+    if frozen:
         executable = Path(sys.executable)
         cli = executable.parent / ("tdm.exe" if os.name == "nt" else "tdm")
         if executable.stem.casefold() != "tdm":
@@ -53,8 +54,11 @@ def start_worker(store, idle_seconds=8):
         command = [sys.executable, "-m", "tandem"]
     options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
+    environment = os.environ | {"TDM_HOME": str(store.home)}
+    if frozen:
+        environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     process = subprocess.Popen([*command, "_worker", str(idle_seconds)],
-                               env=os.environ | {"TDM_HOME": str(store.home)},
+                               env=environment,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                **options)
     _children[:] = [child for child in _children if child.poll() is None]
