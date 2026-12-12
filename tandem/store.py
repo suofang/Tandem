@@ -1,0 +1,170 @@
+"""SQLite-backed status and settings shared by every Tandem process."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from .network import DEFAULTS, validate_endpoint
+from .transfer import safe_path
+
+
+def data_home():
+    if os.environ.get("TMU_HOME"):
+        return Path(os.environ["TMU_HOME"]).expanduser()
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Tandem"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "tmu"
+
+
+class Store:
+    def __init__(self, home=None):
+        self.home = Path(home or data_home()).resolve()
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.path = self.home / "tmu.sqlite3"
+        with self.connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id INTEGER PRIMARY KEY, source TEXT NOT NULL, repo TEXT NOT NULL,
+                    path TEXT NOT NULL, url TEXT NOT NULL, destination TEXT NOT NULL,
+                    destination_key TEXT NOT NULL UNIQUE, size INTEGER, sha256 TEXT NOT NULL,
+                    received INTEGER NOT NULL DEFAULT 0, total INTEGER, state TEXT NOT NULL,
+                    error TEXT NOT NULL DEFAULT '', updated TEXT DEFAULT CURRENT_TIMESTAMP,
+                    batch TEXT NOT NULL, manifest INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks(state, id);
+                CREATE INDEX IF NOT EXISTS tasks_by_batch ON tasks(batch, manifest, state);
+            """)
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def settings(self):
+        with self.connect() as db:
+            return DEFAULTS | {row["key"]: json.loads(row["value"]) for row in db.execute("SELECT * FROM settings")}
+
+    def configure(self, values):
+        values = dict(values)
+        for key, value in values.items():
+            if key not in DEFAULTS:
+                raise ValueError(f"Unknown setting: {key}")
+            if key == "workers":
+                value = int(value)
+                if not 1 <= value <= 16:
+                    raise ValueError("Workers must be in the range 1–16.")
+                values[key] = value
+            elif key == "region" and value not in {"auto", "cn", "global"}:
+                raise ValueError("Region must be auto, cn or global.")
+            elif key.endswith("_mirror") or key == "proxy":
+                validate_endpoint(value, key == "proxy")
+            elif key == "destination" and not str(value).strip():
+                raise ValueError("Choose a download folder.")
+        with self.connect() as db:
+            db.execute("BEGIN")
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
+                           [(key, json.dumps(value)) for key, value in values.items()])
+            db.commit()
+
+    def enqueue(self, source, repo, root, assets):
+        paths = [(asset, safe_path(root, asset.path)) for asset in assets]
+        ids = []
+        batch = uuid4().hex
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for asset, destination in paths:
+                key = str(destination).casefold()
+                existing = db.execute("SELECT * FROM tasks WHERE destination_key=?", (key,)).fetchone()
+                if existing:
+                    same_url = existing["url"] == asset.url
+                    same_bytes = bool(asset.sha256) and existing["sha256"].lower() == asset.sha256.lower()
+                    if str(destination) != existing["destination"] or not (same_url or same_bytes):
+                        raise ValueError(f"Another resource already uses {destination}. Choose a different output folder.")
+                    ids.append(existing["id"])
+                    if existing["state"] in {"paused", "failed"} or (
+                            existing["state"] == "done" and not destination.is_file()):
+                        db.execute("""UPDATE tasks SET state='queued', error='', updated=CURRENT_TIMESTAMP
+                                      WHERE id=?""", (existing["id"],))
+                    continue
+                inserted = db.execute("""
+                    INSERT INTO tasks (source,repo,path,url,destination,destination_key,size,sha256,
+                                       total,state,batch,manifest)
+                    VALUES (?,?,?,?,?,?,?,?,?,'queued',?,?)
+                """, (source, repo, asset.path, asset.url, str(destination), key, asset.size, asset.sha256,
+                      asset.size, batch, source == "ollama" and asset.path.startswith("manifests/")))
+                ids.append(inserted.lastrowid)
+            db.commit()
+        return ids
+
+    def claim(self):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT * FROM tasks WHERE state='queued'
+                AND (manifest=0 OR NOT EXISTS (
+                    SELECT 1 FROM tasks AS blob WHERE blob.source='ollama' AND blob.manifest=0
+                    AND blob.state IN ('queued','running','pausing')
+                )) ORDER BY id LIMIT 1""").fetchone()
+            if row:
+                db.execute("UPDATE tasks SET state='running', updated=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
+            db.commit()
+            return row
+
+    def recover(self):
+        with self.connect() as db:
+            db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE 'queued' END
+                          WHERE state IN ('running','pausing')""")
+
+    def tasks(self, history=None, ids=None):
+        clauses, params = [], []
+        if history is not None:
+            clauses.append(("state IN" if history else "state NOT IN") + " ('done','failed')")
+        if ids is not None:
+            if not ids:
+                return []
+            clauses.append(f"id IN ({','.join('?' for _ in ids)})")
+            params.extend(ids)
+        sql = "SELECT * FROM tasks"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(sql + " ORDER BY id DESC", params)]
+
+    def state(self, task_id):
+        with self.connect() as db:
+            row = db.execute("SELECT state FROM tasks WHERE id=?", (task_id,)).fetchone()
+            return row["state"] if row else None
+
+    def progress(self, task_id, received, total):
+        with self.connect() as db:
+            db.execute("""UPDATE tasks SET received=?, total=?, updated=CURRENT_TIMESTAMP
+                          WHERE id=? AND state='running'""", (received, total, task_id))
+
+    def finish(self, task_id, state, error=""):
+        with self.connect() as db:
+            db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE ? END,
+                          error=?, updated=CURRENT_TIMESTAMP WHERE id=? AND state IN ('running','pausing')""",
+                       (state, error, task_id))
+
+    def pause(self, task_id):
+        with self.connect() as db:
+            changed = db.execute("""UPDATE tasks SET state=CASE state WHEN 'running' THEN 'pausing' ELSE 'paused' END,
+                                    updated=CURRENT_TIMESTAMP WHERE id=? AND state IN ('queued','running')""",
+                                 (task_id,)).rowcount
+        if not changed and self.state(task_id) not in {"paused", "pausing"}:
+            raise ValueError(f"Task {task_id} cannot be paused.")
+
+    def resume(self, task_id):
+        with self.connect() as db:
+            changed = db.execute("""UPDATE tasks SET state='queued', error='', updated=CURRENT_TIMESTAMP
+                                    WHERE id=? AND state IN ('paused','failed')""", (task_id,)).rowcount
+        if not changed and self.state(task_id) not in {"queued", "running"}:
+            raise ValueError(f"Task {task_id} must finish pausing before it can resume.")

@@ -3,16 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tmu"
+name = "tandem-download"
 version = "0.1.0"
 description = "Tandem, a model and dataset download manager"
 requires-python = ">=3.11"
 
 [project.scripts]
-tmu = "tmu.cli:main"
+client = "tandem.cli:main"
 
 [project.gui-scripts]
-tandem = "tmu.gui:main"
+tandem = "tandem.gui:main"
 
 [tool.setuptools.packages.find]
-include = ["tmu*"]
+include = ["tandem*"]

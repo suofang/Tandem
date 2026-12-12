@@ -5,9 +5,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from tmu.transfer import download, safe_path
-from tmu.sources import Asset, filter_assets, identify
-from tmu.store import Store
+from tandem.transfer import download, safe_path
+from tandem.sources import Asset, filter_assets, identify
+from tandem.store import Store
 
 
 class Fixture(BaseHTTPRequestHandler):
