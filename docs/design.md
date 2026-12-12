@@ -16,7 +16,7 @@
 | Rust + Tauri | 可用 Web 技术精细设计桌面界面 | 两种语言、跨平台 WebView 依赖和构建成本 |
 | Electron | GUI 构建生态成熟 | 普通下载管理场景仍需携带 Chromium |
 
-首版采用 Python 3.11+、Tk、SQLite 和 PyInstaller。项目名 Tandem，命令名 `client`。
+首版采用 Python 3.11+、Tk、SQLite 和 PyInstaller。项目名 Tandem，命令名 `tdm`。
 
 ## 结构
 

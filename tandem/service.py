@@ -1,0 +1,89 @@
+"""Use cases shared by the Tk interface and terminal client."""
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+
+from .network import Network
+from .sources import CAPABILITIES, HOST_SOURCES, Catalog, identify
+from .transfer import safe_path
+from .worker import start_worker
+
+
+def catalog_for(store):
+    return Catalog(Network(store.settings()))
+
+
+def resolve_input(catalog, text, source="", kind="", revision="", pattern=""):
+    explicit = source or text.partition(":")[0] in CAPABILITIES or urlsplit(text).hostname in HOST_SOURCES
+    ref = identify(text, source, kind, revision)
+    if explicit:
+        kinds = [ref.kind]
+        if not kind and "://" not in text and ref.source in {"hf", "ms"}:
+            kinds.append("dataset")
+        for item_kind in kinds:
+            try:
+                candidate = replace(ref, kind=item_kind)
+                return candidate, catalog.resolve(candidate, pattern)
+            except HTTPError as error:
+                if error.code != 404 or item_kind == kinds[-1]:
+                    raise
+    if "/" not in ref.name or ref.source != "hf":
+        return ref, catalog.resolve(ref, pattern)
+
+    candidates = [replace(ref, source=item_source, kind=item_kind)
+                  for item_source in ("hf", "ms", "kaggle")
+                  for item_kind in ([kind] if kind else ("model", "dataset"))
+                  if item_kind in CAPABILITIES[item_source]]
+
+    def attempt(candidate):
+        try:
+            return candidate, catalog.resolve(candidate, pattern)
+        except HTTPError as error:
+            if error.code not in {401, 403, 404}:
+                raise
+            return None
+        except ValueError as error:
+            if str(error) == "No downloadable files matched.":
+                return None
+            raise
+
+    with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+        futures = [pool.submit(attempt, candidate) for candidate in candidates]
+        failures = []
+        for future in futures:
+            try:
+                result = future.result()
+            except (OSError, ValueError) as error:
+                failures.append(str(error))
+            else:
+                if result:
+                    return result
+    detail = f" ({failures[0]})" if failures else ""
+    raise ValueError(f"No matching repository. Select the source or paste the repository URL{detail}.")
+
+
+def enqueue(store, ref, assets, destination="", flat=False):
+    folder = Path(destination or store.settings()["destination"]).expanduser().resolve()
+    if ref.source != "ollama" and not flat:
+        repo_name = ref.name if "/" in ref.name or ref.name.isdecimal() else ref.name.strip()
+        if ref.source == "civitai" and not repo_name.isdecimal():
+            repo_name = "".join(c if c.isalnum() or c in "-_." else "_" for c in repo_name).strip(" ._") or "model"
+        root = safe_path(folder, f"{ref.source}/{ref.kind}/{repo_name}")
+    else:
+        root = folder
+    ids = store.enqueue(ref.source, ref.name, root, assets)
+    start_worker(store)
+    return ids
+
+
+def size_text(size):
+    if size is None:
+        return "—"
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024

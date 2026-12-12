@@ -12,18 +12,18 @@ from .transfer import safe_path
 
 
 def data_home():
-    if os.environ.get("TMU_HOME"):
-        return Path(os.environ["TMU_HOME"]).expanduser()
+    if os.environ.get("TDM_HOME"):
+        return Path(os.environ["TDM_HOME"]).expanduser()
     if os.name == "nt":
         return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Tandem"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "tmu"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "tandem"
 
 
 class Store:
     def __init__(self, home=None):
         self.home = Path(home or data_home()).resolve()
         self.home.mkdir(parents=True, exist_ok=True)
-        self.path = self.home / "tmu.sqlite3"
+        self.path = self.home / "tandem.sqlite3"
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""

@@ -9,7 +9,7 @@ description = "Tandem, a model and dataset download manager"
 requires-python = ">=3.11"
 
 [project.scripts]
-client = "tandem.cli:main"
+tdm = "tandem.cli:main"
 
 [project.gui-scripts]
 tandem = "tandem.gui:main"

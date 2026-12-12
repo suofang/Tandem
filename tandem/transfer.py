@@ -20,7 +20,7 @@ def safe_path(root, relative):
     for part in parts:
         stem = part.split(".")[0].upper()
         if (part in ("", ".", "..") or part.endswith((".", " "))
-                or part.lower().endswith((".tmu-part", ".tmu-meta", ".tmu-meta-tmp"))
+                or part.lower().endswith((".tdm-part", ".tdm-meta", ".tdm-meta-tmp"))
                 or re.search(r'[\\:<>"|?*\x00-\x1f]', part)
                 or re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", stem)):
             raise ValueError(f"Invalid download path: {relative}")
@@ -39,9 +39,9 @@ def digest(path):
 def download(asset, destination, network=None, progress=lambda *_: None, active=lambda: True):
     network = network or Network()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    part = destination.with_name(destination.name + ".tmu-part")
-    metadata = destination.with_name(destination.name + ".tmu-meta")
-    staging = destination.with_name(destination.name + ".tmu-meta-tmp")
+    part = destination.with_name(destination.name + ".tdm-part")
+    metadata = destination.with_name(destination.name + ".tdm-meta")
+    staging = destination.with_name(destination.name + ".tdm-meta-tmp")
     for path in (destination, part, metadata, staging):
         if path.is_symlink():
             raise ValueError(f"Refusing to write through a symbolic link: {path.name}")

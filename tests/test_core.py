@@ -45,7 +45,7 @@ class CoreTests(unittest.TestCase):
                       len(Fixture.data), hashlib.sha256(Fixture.data).hexdigest())
         destination = self.root / asset.path
         destination.parent.mkdir()
-        destination.with_name("model.tmu-part").write_bytes(Fixture.data[:900])
+        destination.with_name("model.tdm-part").write_bytes(Fixture.data[:900])
         download(asset, destination)
         self.assertEqual(destination.read_bytes(), Fixture.data)
         self.assertIn("bytes=900-", Fixture.ranges)
