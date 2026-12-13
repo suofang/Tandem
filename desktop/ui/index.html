@@ -23,6 +23,7 @@
             <button type="button" data-open="direct" data-i18n="direct">直接下载</button>
             <button type="button" data-command="resume" disabled data-i18n="resume">恢复</button>
             <button type="button" data-command="pause" disabled data-i18n="pause">暂停</button>
+            <button type="button" data-command="restart" disabled data-i18n="restart_download">重新下载</button>
           </div>
         </details>
         <details class="app-menu">
@@ -53,8 +54,16 @@
           <button class="button command-button" type="button" data-command="pause" disabled><i aria-hidden="true" class="ph ph-pause"></i><span data-i18n="pause">暂停</span></button>
         </div>
         <div class="command-set">
-          <button class="button command-button" type="button" data-command="copy" title="复制所选路径" data-i18n-title="copy_selected" disabled><i aria-hidden="true" class="ph ph-copy"></i><span><span data-i18n="copy_path">复制路径</span></span></button>
+          <button class="button command-button" type="button" data-command="copy" title="复制所选下载地址" data-i18n-title="copy_selected_url" disabled><i aria-hidden="true" class="ph ph-copy"></i><span><span data-i18n="copy_url">复制下载地址</span></span></button>
           <button class="button command-button" type="button" data-command="folder" title="打开所选目录" data-i18n-title="folder_selected" disabled><i aria-hidden="true" class="ph ph-folder-open"></i><span><span data-i18n="open_folder">打开目录</span></span></button>
+        </div>
+        <div class="command-set">
+          <button class="button command-button" type="button" data-command="delete" disabled><i aria-hidden="true" class="ph ph-trash"></i><span data-i18n="delete_tasks">删除任务</span></button>
+        </div>
+        <div class="command-set">
+          <button class="button command-button" type="button" data-command="resume" data-scope="visible" disabled><i aria-hidden="true" class="ph ph-play"></i><span data-i18n="resume_all">全部恢复</span></button>
+          <button class="button command-button" type="button" data-command="pause" data-scope="visible" disabled><i aria-hidden="true" class="ph ph-pause"></i><span data-i18n="pause_all">全部暂停</span></button>
+          <button class="button command-button" type="button" data-command="delete" data-scope="visible" disabled><i aria-hidden="true" class="ph ph-trash"></i><span data-i18n="delete_all">全部删除</span></button>
         </div>
         <button class="button command-button toolbar-settings" type="button" data-open="settings"><i aria-hidden="true" class="ph ph-sliders-horizontal"></i><span data-i18n="settings">设置</span></button>
       </div>
@@ -79,7 +88,7 @@
           <div class="task-scroll" tabindex="0" role="region" aria-labelledby="task-heading">
             <table class="task-table" aria-labelledby="task-heading">
               <thead><tr>
-                <th scope="col"><span data-i18n="file_name">文件名</span></th><th scope="col"><span data-i18n="source">来源</span></th><th scope="col"><span data-i18n="size">大小</span></th><th scope="col"><span data-i18n="status">状态</span></th><th scope="col"><span data-i18n="remaining">剩余时间</span></th><th scope="col"><span data-i18n="speed">传输速度</span></th><th scope="col"><span data-i18n="updated">更新时间</span></th><th scope="col"><span data-i18n="actions">操作</span></th>
+                <th scope="col"><span data-i18n="file_name">文件名</span></th><th scope="col"><span data-i18n="source">来源</span></th><th scope="col"><span data-i18n="size">大小</span></th><th scope="col"><span data-i18n="status">状态</span></th><th scope="col"><span data-i18n="remaining">剩余时间</span></th><th scope="col"><span data-i18n="speed">传输速度</span></th><th scope="col"><span data-i18n="updated">更新时间</span></th><th scope="col"><span data-i18n="duration">下载时长</span></th><th scope="col"><span data-i18n="created">创建时间</span></th><th scope="col"><span data-i18n="actions">操作</span></th>
               </tr></thead>
               <tbody id="task-rows"></tbody>
             </table>
@@ -89,7 +98,7 @@
       </div>
       <footer class="status-bar">
         <div class="connection"><span class="status-dot"></span><span id="connection-label" data-offline="下载服务暂不可用"><span data-i18n="service_connecting">正在连接下载服务…</span></span></div>
-        <span id="task-count">0 个任务</span>
+        <span id="task-count">0 个任务</span><span id="task-selection-count" hidden></span>
         <span id="task-transfer" class="transfer-summary"><i aria-hidden="true" class="ph ph-download-simple"></i><span>0 个下载中</span></span>
       </footer>
     </main>
@@ -190,6 +199,18 @@
     </dialog>
   </div>
   <p id="notification" role="status" hidden></p>
+
+  <div id="task-context" class="task-context" popover="manual" role="menu" aria-label="任务操作" data-i18n-aria-label="download_actions"></div>
+  <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-message">
+    <form id="delete-form" class="dialog-shell">
+      <header class="dialog-header"><h2 id="delete-title" data-i18n="delete_tasks">删除任务</h2></header>
+      <div class="dialog-body">
+        <p id="delete-message"></p>
+        <label class="flat-option"><input name="delete_files" type="checkbox"><span data-i18n="delete_files">同时删除本地文件与未完成文件</span></label>
+      </div>
+      <footer class="dialog-footer"><button class="button button-quiet" type="button" data-close autofocus data-i18n="cancel">取消</button><button class="button button-danger" type="submit" data-i18n="confirm_delete">确认删除</button></footer>
+    </form>
+  </dialog>
 
   <dialog id="resource-dialog" aria-labelledby="dialog-title">
     <form id="preview-form" class="dialog-shell">

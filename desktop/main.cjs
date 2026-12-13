@@ -1,11 +1,11 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require("electron");
 const path = require("node:path");
-const { stat } = require("node:fs/promises");
+const { mkdir, stat } = require("node:fs/promises");
 const { Engine } = require("./engine.cjs");
 const { queueSummary } = require("./tray.cjs");
 
 const sourceHosts = new Set(["huggingface.co", "civitai.com", "modelscope.cn", "ollama.com", "www.kaggle.com"]);
-const methods = new Set(["settings", "localization", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove"]);
+const methods = new Set(["settings", "localization", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove", "task_batch"]);
 const assets = (...parts) => path.join(__dirname, "assets", ...parts);
 const bundled = path.join(process.resourcesPath, process.platform === "win32" ? "tdm.exe" : "tdm");
 const devCommand = process.env.TDM_PYTHON || (process.platform === "win32" ? "python" : "python3");
@@ -22,6 +22,13 @@ async function loadLocalization() {
   const result = await engine.request("localization");
   if (result.value) localization = result.value;
   return result;
+}
+
+async function openSource(value) {
+  const url = new URL(value);
+  if (url.protocol === "https:" && !url.port && !url.username && !url.password && sourceHosts.has(url.hostname)) {
+    await shell.openExternal(url.href);
+  }
 }
 
 function reveal(queue = false) {
@@ -148,29 +155,47 @@ if (!app.requestSingleInstanceLock()) {
       const result = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"] });
       return result.filePaths[0] ?? null;
     });
-    ipcMain.handle("tandem:history", async (event, action, id) => {
-      if (!isDesktopView(event) || !["copy", "folder"].includes(action) || !Number.isSafeInteger(id) || id < 1) {
+    ipcMain.handle("tandem:task-targets", async (event, action, ids) => {
+      if (!isDesktopView(event) || !["copy", "folder", "source"].includes(action)) {
         return { error: t("invalid_record") };
       }
-      const result = await engine.request("history_path", { id });
+      const field = { copy: "url", folder: "destination", source: "source_page" }[action];
+      const result = await engine.request("task_targets", { ids, field });
       if (result.error) return result;
+      if (!result.value.length) return { error: t("invalid_record") };
       if (action === "copy") {
-        clipboard.writeText(result.value);
+        clipboard.writeText(result.value.join("\n"));
         return {};
       }
-      const folder = path.dirname(result.value);
-      if (!path.isAbsolute(folder) || !await stat(folder).then((info) => info.isDirectory(), () => false)) {
-        return { error: t("missing_folder") };
+      const errors = [];
+      if (action === "source") {
+        for (const url of new Set(result.value)) {
+          try {
+            await openSource(url);
+          } catch (error) {
+            errors.push(error.message);
+          }
+        }
+        return { errors };
       }
-      const error = await shell.openPath(folder);
-      return error ? { error } : {};
+      const folders = new Set(result.value.map((file) => path.dirname(file)));
+      for (const folder of folders) {
+        try {
+          if (!path.isAbsolute(folder)) throw new Error(t("missing_folder"));
+          if (!await stat(folder).then((info) => info.isDirectory(), () => false)) {
+            await mkdir(folder, { recursive: true });
+          }
+          const error = await shell.openPath(folder);
+          if (error) errors.push(error);
+        } catch (error) {
+          errors.push(error.message);
+        }
+      }
+      return { errors };
     });
     ipcMain.handle("tandem:source", (event, value) => {
       if (!isDesktopView(event)) return;
-      const url = new URL(value);
-      if (url.protocol === "https:" && !url.port && !url.username && !url.password && sourceHosts.has(url.hostname)) {
-        return shell.openExternal(url.href);
-      }
+      return openSource(value);
     });
     createWindow();
     createTray();

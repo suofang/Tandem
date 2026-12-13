@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import webbrowser
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -159,11 +160,58 @@ class FilePicker(ModalScreen):
                 event.button.disabled = False
 
 
+class TaskMenu(ModalScreen):
+    BINDINGS = [("escape", "dismiss", "")]
+    def __init__(self, actions, t):
+        super().__init__()
+        self.actions = actions
+        self.t = t
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="task-menu"):
+            yield Label(self.t("download_actions"))
+            for action, label in self.actions:
+                yield Button(self.t(label), name=action)
+            yield Button(self.t("cancel"), name="cancel")
+
+    def on_button_pressed(self, event):
+        self.dismiss(None if event.button.name == "cancel" else event.button.name)
+
+
+class DeleteTask(ModalScreen):
+    BINDINGS = [("escape", "dismiss", "")]
+
+    def __init__(self, t):
+        super().__init__()
+        self.t = t
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="delete-confirm"):
+            yield Label(self.t("confirm_delete_selected", count=1))
+            yield Checkbox(self.t("delete_files"), id="delete-files")
+            with Horizontal(classes="task-buttons"):
+                yield Button(self.t("cancel"), id="delete-cancel")
+                yield Button(self.t("confirm_delete"), id="delete-submit", variant="error")
+
+    def on_mount(self):
+        self.query_one("#delete-cancel", Button).focus()
+
+    def on_button_pressed(self, event):
+        if event.button.id == "delete-submit":
+            self.dismiss(self.query_one("#delete-files", Checkbox).value)
+        else:
+            self.dismiss(None)
+
+
 class TandemTUI(App):
     TITLE = "Tandem"
     BINDINGS = [("ctrl+q", "quit", "quit"), ("ctrl+n", "direct", "direct"),
                 ("ctrl+f", "focus_search", "search")]
     CSS = """
+    TaskMenu, DeleteTask { align: center middle; background: $background 75%; }
+    #task-menu, #delete-confirm { width: 48; max-width: 95%; height: auto; max-height: 95%;
+                                 padding: 1 2; border: round $accent; background: $surface; }
+    #task-menu Button { width: 1fr; }
     Screen { layout: vertical; }
     TabbedContent, DataTable { height: 1fr; }
     TabPane { padding: 1 2; }
@@ -225,12 +273,11 @@ class TandemTUI(App):
                 with Horizontal(classes="task-buttons"):
                     yield Button(self.t("pause_selected"), id="pause")
                     yield Button(self.t("resume_selected"), id="resume", variant="primary")
+                    yield Button(self.t("download_actions"), id="queue-actions")
             with TabPane(self.t("tui_history"), id="history"):
                 yield DataTable(id="history-table", cursor_type="row")
                 with Horizontal(classes="task-buttons"):
-                    yield Button(self.t("retry_selected"), id="retry")
-                    yield Button(self.t("copy_path"), id="copy-path")
-                    yield Button(self.t("open_folder"), id="open-folder")
+                    yield Button(self.t("download_actions"), id="history-actions")
             with TabPane(self.t("settings"), id="settings"):
                 with VerticalScroll(id="settings-fields"):
                     options = self.session.store.settings()
@@ -274,7 +321,7 @@ class TandemTUI(App):
 
     def on_mount(self):
         self.setup_tables()
-        if any(row["state"] in {"queued", "running", "pausing"} for row in self.session.store.tasks(history=False)):
+        if any(row["state"] in {"queued", "running", "pausing", "deleting"} for row in self.session.store.tasks(history=False)):
             start_worker(self.session.store)
         self.set_interval(1, self.update_tasks)
         self.query_one("#query", Input).focus()
@@ -351,6 +398,8 @@ class TandemTUI(App):
     def on_data_table_row_selected(self, event):
         if event.data_table.id == "results" and self.results:
             self.open_picker(self.results[event.cursor_row])
+        elif event.data_table.id in {"queue-table", "history-table"}:
+            self.open_task_menu(event.data_table.id.removesuffix("-table"))
 
     def open_picker(self, resource=None):
         def queued(ids):
@@ -367,19 +416,26 @@ class TandemTUI(App):
         self.query_one("#query", Input).focus()
 
     async def update_tasks(self):
-        if isinstance(self.screen, FilePicker):
+        if isinstance(self.screen, ModalScreen):
             return
         page = self.query_one("#pages", TabbedContent).active
         if page not in self.tables:
             return
+        screen = self.screen
         data = await asyncio.to_thread(self.session.call, "tasks", {"history": page == "history"})
+        if self.screen is not screen:
+            return
         rows = data[page]
         if (page, rows) == self.task_snapshot:
             return
         self.task_snapshot = (page, rows)
-        self.tables[page] = rows
         table = self.query_one(f"#{page}-table", DataTable)
         cursor = table.cursor_row
+        previous_rows = self.tables[page]
+        if 0 <= cursor < len(previous_rows):
+            selected_id = previous_rows[cursor]["id"]
+            cursor = next((index for index, row in enumerate(rows) if row["id"] == selected_id), cursor)
+        self.tables[page] = rows
         table.clear()
         for row in rows:
             cells = [str(row["id"]), Text(f"{row['repo']} / {row['path']}"),
@@ -399,22 +455,56 @@ class TandemTUI(App):
         if event.checkbox.id == "proxy-enabled":
             self.query_one("#proxy", Input).disabled = not event.value
 
-    def history_action(self, action):
-        rows = self.tables["history"]
-        index = self.query_one("#history-table", DataTable).cursor_row
-        if not 0 <= index < len(rows):
+    def open_task_menu(self, page):
+        index = self.query_one(f"#{page}-table", DataTable).cursor_row
+        if not 0 <= index < len(self.tables[page]):
             return
-        path = Path(rows[index]["destination"])
-        if action == "copy-path":
-            self.copy_to_clipboard(str(path))
-            self.notify(self.t("path_copied"))
-        elif not path.parent.is_dir():
-            self.notify(self.t("missing_folder"), severity="error")
-        elif os.name == "nt":
-            os.startfile(path.parent)
-        else:
-            command = "open" if sys.platform == "darwin" else "xdg-open"
-            subprocess.Popen([command, str(path.parent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        row = self.tables[page][index]
+        actions = [("folder", "open_folder"), ("copy", "copy_url"), ("source", "open_website")]
+        if row["state"] != "deleting":
+            actions.append(("delete", "delete_tasks"))
+        if row["state"] == "failed":
+            actions.insert(0, ("restart", "restart_download"))
+        self.push_screen(TaskMenu(actions, self.t), lambda action: self.choose_task_action(action, row["id"]))
+
+    def choose_task_action(self, action, task_id):
+        if action == "delete":
+            def confirmed(delete_files):
+                if delete_files is not None:
+                    self.run_worker(self.task_action(action, task_id, delete_files))
+            self.push_screen(DeleteTask(self.t), confirmed)
+        elif action:
+            self.run_worker(self.task_action(action, task_id))
+
+    async def task_action(self, action, task_id, delete_files=False):
+        try:
+            if action in {"copy", "folder", "source"}:
+                field = {"copy": "url", "folder": "destination", "source": "source_page"}[action]
+                values = await asyncio.to_thread(self.session.call, "task_targets", {"ids": [task_id], "field": field})
+                if not values:
+                    self.notify(self.t("invalid_record"), severity="error")
+                elif action == "copy":
+                    self.copy_to_clipboard(values[0])
+                    self.notify(self.t("url_copied", count=1))
+                elif action == "source":
+                    if not await asyncio.to_thread(webbrowser.open, values[0]):
+                        self.notify(self.t("source_open_failed"), severity="error")
+                else:
+                    folder = Path(values[0]).parent
+                    folder.mkdir(parents=True, exist_ok=True)
+                    if os.name == "nt":
+                        os.startfile(folder)
+                    else:
+                        command = "open" if sys.platform == "darwin" else "xdg-open"
+                        subprocess.Popen([command, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            result = await asyncio.to_thread(self.session.call, "task_batch",
+                                             {"action": action, "ids": [task_id], "delete_files": delete_files})
+            for error in result["errors"]:
+                self.notify(error["message"], severity="error")
+            await self.update_tasks()
+        except (OSError, ValueError, KeyError) as error:
+            self.notify(str(error), severity="error")
 
     async def on_button_pressed(self, event):
         action = event.button.id
@@ -422,23 +512,12 @@ class TandemTUI(App):
             self.run_worker(self.search(), group="search", exclusive=True)
         elif action == "direct":
             self.open_picker()
-        elif action in {"copy-path", "open-folder"}:
-            try:
-                self.history_action(action)
-            except OSError as error:
-                self.notify(str(error), severity="error")
-        elif action in {"pause", "resume", "retry"}:
-            page = "history" if action == "retry" else "queue"
-            rows = self.tables[page]
-            if not rows:
-                return
-            index = self.query_one(f"#{page}-table", DataTable).cursor_row
-            try:
-                await asyncio.to_thread(self.session.call, "resume" if action == "retry" else action,
-                                        {"id": rows[index]["id"]})
-                await self.update_tasks()
-            except (OSError, ValueError, KeyError) as error:
-                self.notify(str(error), severity="error")
+        elif action in {"queue-actions", "history-actions"}:
+            self.open_task_menu(action.removesuffix("-actions"))
+        elif action in {"pause", "resume"}:
+            index = self.query_one("#queue-table", DataTable).cursor_row
+            if 0 <= index < len(self.tables["queue"]):
+                await self.task_action(action, self.tables["queue"][index]["id"])
         elif action in {"auth-set", "auth-remove"}:
             source = self.query_one("#auth-source", Select).value
             field = self.query_one("#auth-token", Input)

@@ -39,7 +39,7 @@ The screenshots show sample download tasks. Choose **Settings → Language** to 
 ## Features
 
 - **Search and download** by name, repository ID, or supported URL. Choose a source, version or tag, and individual files or directories.
-- **Manage transfers** with parallel downloads, pause and resume, retries, and live speed and ETA. Copy a destination path or open its folder from the completed or failed task list.
+- **Manage transfers** with parallel downloads, pause and resume, retries, and live speed and ETA. Open a task’s destination folder or source page, copy its download URL, or delete the task.
 - **Keep downloads running** in a separate worker when the desktop or terminal closes. The desktop tray shows the active queue and its progress.
 - **Configure network access** with mirror fallback, an HTTP(S) proxy, and per-source access tokens stored in your system credential store.
 - **Save for ComfyUI or Ollama** by downloading selected checkpoints directly to a ComfyUI model folder or preserving the Ollama registry layout.
@@ -71,6 +71,8 @@ Download the installer for your platform from the [latest GitHub release](https:
 1. Open **Resources** in the desktop app or TUI, then search by keyword. If you know the repository ID or URL, use **Add download**.
 2. Open the file list and select a file or a folder in the tree. Add a wildcard, choose a version, or change the destination as needed.
 3. Queue the download. Track progress from **Downloads** in the desktop app or **Queue** in the TUI.
+
+In the desktop task table, Ctrl-click (⌘-click on macOS) selects individual tasks and Shift-click selects a range. Right-click to act on the selection. The **Resume all**, **Pause all**, and **Delete all** controls apply to the current filtered list. Deletion keeps local files unless you select the checkbox to delete them too. In the TUI, press Enter on a task or choose **Download actions** to act on that row.
 
 Tandem saves to `~/Downloads/Tandem/<source>/<type>/<repository>` by default. Use **Save directly to this folder** or `--flat --output <directory>` to save files into an existing ComfyUI model folder. For Ollama, Tandem preserves `blobs/` and `manifests/`. After downloading all required layers, point `OLLAMA_MODELS` at the destination.
 

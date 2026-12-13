@@ -13,7 +13,7 @@ from uuid import uuid4
 from .credentials import CredentialVault, TOKEN_VARIABLES
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES, messages
 from .service import catalog_for, enqueue, resolve_input
-from .sources import SOURCES, glob_pattern
+from .sources import SOURCES, glob_pattern, task_source_page
 from .store import Store
 from .worker import start_worker
 
@@ -24,6 +24,13 @@ class DesktopSession:
         self.credentials = CredentialVault(store.home)
         self.previews = OrderedDict()
         self.lock = Lock()
+
+    @staticmethod
+    def selected_ids(args):
+        ids = args.get("ids")
+        if not isinstance(ids, list) or not ids or any(type(value) is not int or not 0 < value < 2**53 for value in ids):
+            raise ValueError("Choose one or more download tasks.")
+        return list(dict.fromkeys(ids))
 
     def call(self, method, args):
         if method == "settings":
@@ -53,6 +60,28 @@ class DesktopSession:
             if not rows:
                 raise ValueError("Download history record not found.")
             return rows[0]["destination"]
+        if method == "task_targets":
+            ids = self.selected_ids(args)
+            field = args.get("field")
+            if field not in ("url", "destination", "source_page"):
+                raise ValueError("Unknown download field.")
+            values = {}
+            for offset in range(0, len(ids), 500):
+                rows = self.store.tasks(ids=ids[offset:offset + 500])
+                for row in rows:
+                    value = task_source_page(row["source"], row["repo"], row["url"]) if field == "source_page" else row[field]
+                    if value:
+                        values[row["id"]] = value
+            return [values[task_id] for task_id in ids if task_id in values]
+        if method == "task_batch":
+            ids = self.selected_ids(args)
+            action, delete_files = args.get("action"), args.get("delete_files", False)
+            if not isinstance(action, str) or type(delete_files) is not bool:
+                raise ValueError("Invalid download action.")
+            result = self.store.control_tasks(action, ids, delete_files=delete_files)
+            if result["pending"] or (action in {"resume", "restart"} and result["changed"]):
+                start_worker(self.store)
+            return result
         if method == "tasks":
             rows = self.store.tasks(history=None if args.get("history") else False)
             result = {"queue": [], "history": []}
@@ -79,7 +108,7 @@ class DesktopSession:
     @staticmethod
     def public_task(row):
         return {key: row[key] for key in ("id", "source", "repo", "path", "destination",
-                                          "received", "total", "state", "error", "updated", "speed", "eta")}
+                                          "received", "total", "state", "error", "updated", "speed", "eta", "elapsed", "created")}
 
     def catalog_request(self, method, args):
         source, kind = args.get("source", ""), args.get("kind", "")
@@ -118,7 +147,7 @@ class DesktopSession:
 
 def stdio_main():
     session = DesktopSession(Store())
-    if any(row["state"] in {"queued", "running", "pausing"} for row in session.store.tasks(history=False)):
+    if any(row["state"] in {"queued", "running", "pausing", "deleting"} for row in session.store.tasks(history=False)):
         start_worker(session.store)
     output_lock = Lock()
 

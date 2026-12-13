@@ -36,12 +36,15 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def partial_paths(destination):
+    return tuple(destination.with_name(destination.name + suffix)
+                 for suffix in (".tdm-part", ".tdm-meta", ".tdm-meta-tmp"))
+
+
 def download(asset, destination, network=None, progress=lambda *_: None, active=lambda: True):
     network = network or Network()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    part = destination.with_name(destination.name + ".tdm-part")
-    metadata = destination.with_name(destination.name + ".tdm-meta")
-    staging = destination.with_name(destination.name + ".tdm-meta-tmp")
+    part, metadata, staging = partial_paths(destination)
     for path in (destination, part, metadata, staging):
         if path.is_symlink():
             raise ValueError(f"Refusing to write through a symbolic link: {path.name}")

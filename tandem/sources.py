@@ -110,6 +110,26 @@ def identify(raw, source="", kind="", revision=""):
     return Ref(source, kind, value, revision, path, exact_file)
 
 
+def task_source_page(source, repo, download_url):
+    """Build the public catalog page, including for tasks saved before this action existed."""
+    segments = repo.split("/")
+    name = "/".join(quote(part, safe="") for part in segments
+                    if part and part not in {".", ".."})
+    dataset = source in {"hf", "ms"} and urlsplit(download_url).path.startswith("/datasets/")
+    if source == "hf":
+        prefix = "datasets/" if dataset else ""
+        return f"{HF}/{prefix}{name}"
+    if source == "ms":
+        return f"{MS}/{'datasets' if dataset else 'models'}/{name}"
+    if source == "civitai":
+        return f"{CIVITAI}/models/{name}" if repo.isdecimal() else query(f"{CIVITAI}/search/models", query=repo)
+    if source == "kaggle":
+        return f"{KAGGLE}/datasets/{name}"
+    if source == "ollama":
+        return f"https://ollama.com/{name if '/' in name else 'library/' + name}"
+    return ""
+
+
 def glob_pattern(pattern):
     """Translate simple repository path wildcards to the resolver's regex."""
     def segment(value):

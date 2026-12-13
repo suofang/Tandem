@@ -11,7 +11,7 @@ function queueSummary(queue) {
   const complete = active.reduce((sum, row) => sum + row.received, 0);
   const progress = percent(complete, total);
   return {
-    active: active.length,
+    active: active.length + queue.filter((row) => row.state === "deleting").length,
     paused: queue.filter((row) => row.state === "paused").length,
     progress,
     entries: queue.slice(0, 8).map((row) => ({

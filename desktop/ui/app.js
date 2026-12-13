@@ -13,7 +13,7 @@ const nodes = {
 };
 const state = {
   kind: "", results: [], settings: {}, tasks: null,
-  taskFilter: "all", taskSource: "", selectedTask: null,
+  taskFilter: "all", taskSource: "", visibleTasks: [], selectedTasks: new Set(), selectionAnchor: null,
   searchTicket: 0, previewTicket: 0, preview: null, selected: new Set(), expanded: new Set(), fileLimit: 200
 };
 let updateInFlight = false, queueSignature = "", taskMarkup = "", toastTimer;
@@ -291,53 +291,158 @@ function remainingTime(eta) {
   return t("hours_minutes", { hours: Math.floor(eta / 3600), minutes: Math.floor(eta / 60) % 60 });
 }
 
-function taskAction(row) {
-  if (["running", "queued"].includes(row?.state)) return "pause";
-  if (["paused", "failed"].includes(row?.state)) return "resume";
-  return "";
+const taskActions = {
+  pause: { label: "pause", symbol: "pause", states: ["queued", "running"] },
+  resume: { label: "resume", symbol: "play", states: ["paused"] },
+  restart: { label: "restart_download", symbol: "arrow-clockwise", states: ["failed"] },
+  folder: { label: "open_folder", symbol: "folder-open" },
+  source: { label: "open_website", symbol: "arrow-up-right" },
+  copy: { label: "copy_url", symbol: "copy" },
+  delete: { label: "delete_tasks", symbol: "trash" },
+};
+
+function eligible(action, row) {
+  const states = taskActions[action].states;
+  return states ? states.includes(row.state) : action !== "delete" || row.state !== "deleting";
 }
 
-function rowButton(id, type, action, symbol, title) {
-  return `<button class="row-action" type="button" data-${type}-action="${action}" data-task="${id}"
-    aria-label="${escape(title)}" title="${escape(title)}">${icon(symbol)}</button>`;
+function actionButton(action, row) {
+  const { label, symbol } = taskActions[action];
+  const name = escape(t(label));
+  return `<button class="row-action" type="button" data-command="${action}" data-task="${row.id}"
+    aria-label="${name}" title="${name}">${icon(symbol)}</button>`;
 }
 
-function taskRow(row, dateFormat) {
-  const complete = historyStates.has(row.state);
+function taskRow(row, dateFormat, createdFormat) {
   const pct = progress(row.received, row.total);
-  const action = taskAction(row);
-  const actionLabel = action === "pause" ? "pause" : row.state === "failed" ? "retry" : "resume";
+  const selected = state.selectedTasks.has(row.id);
   const time = Date.parse(row.updated?.replace(" ", "T") + "Z");
-  return `<tr data-row="${row.id}" class="${row.id === state.selectedTask ? "selected-task" : ""}">
-    <td><button class="task-name" type="button" data-task="${row.id}" data-select-task aria-pressed="${row.id === state.selectedTask}" title="${escape(row.path)}">
+  const created = row.created == null ? "—" : createdFormat.format(row.created * 1000);
+  return `<tr data-row="${row.id}" class="${selected ? "selected-task" : ""}">
+    <td><button class="task-name" type="button" data-task="${row.id}" data-select-task aria-pressed="${selected}" title="${escape(row.path)}">
       <span class="task-file-icon">${icon("file")}</span>
       <span class="task-name-text"><strong>${escape(row.path)}</strong><small title="${escape(row.error || row.repo)}">${escape(row.error || row.repo)}</small></span>
     </button></td>
     <td><span class="task-source" data-source="${escape(row.source)}">${escape(sourceNames[row.source] || row.source)}</span></td>
     <td>${bytes(row.total ?? row.received)}</td>
     <td><span class="task-state" data-status="${escape(row.state)}"><span></span>${escape(t("state_" + row.state))}</span>
-      ${!complete && pct !== null ? `<div class="task-progress"><progress max="100" value="${pct}" aria-label="${escape(t("file_progress"))}"></progress><span>${pct}%</span></div>` : ""}</td>
+      ${!historyStates.has(row.state) && pct !== null ? `<div class="task-progress"><progress max="100" value="${pct}" aria-label="${escape(t("file_progress"))}"></progress><span>${pct}%</span></div>` : ""}</td>
     <td>${remainingTime(row.eta)}</td>
     <td>${row.speed == null ? "—" : bytes(row.speed) + "/s"}</td>
     <td>${Number.isFinite(time) ? escape(dateFormat.format(time)) : "—"}</td>
-    <td><div class="task-actions">
-      ${complete ? rowButton(row.id, "history", "copy", "copy", t("copy_path")) + rowButton(row.id, "history", "folder", "folder-open", t("open_folder")) : ""}
-      ${action ? rowButton(row.id, "task", action, { pause: "pause", resume: "play", retry: "arrow-clockwise" }[actionLabel], t(actionLabel)) : ""}
-    </div></td>
+    <td>${escape(remainingTime(row.elapsed))}</td>
+    <td title="${escape(created)}">${escape(created)}</td>
+    <td><div class="task-actions">${["folder", "copy", "source", "delete", "pause", "resume", "restart"]
+      .filter((action) => eligible(action, row)).map((action) => actionButton(action, row)).join("")}</div></td>
   </tr>`;
 }
 
-function updateSelectionActions(rows) {
-  const selected = rows.find((row) => row.id === state.selectedTask);
-  const action = taskAction(selected);
-  for (const button of document.querySelectorAll("[data-command]")) {
-    const command = button.dataset.command;
-    button.disabled = ["copy", "folder"].includes(command) ? !historyStates.has(selected?.state) : command !== action;
-    if (command === "resume") {
-      (button.querySelector("span") || button).textContent = t(selected?.state === "failed" ? "retry" : "resume");
+function commandRows(command, scope, id) {
+  return state.visibleTasks.filter((row) => eligible(command, row) &&
+    (id ? row.id === id : scope === "visible" || state.selectedTasks.has(row.id)));
+}
+
+function updateSelectionActions() {
+  for (const button of document.querySelectorAll("[data-command]:not([data-task])")) {
+    button.disabled = !commandRows(button.dataset.command, button.dataset.scope).length;
+  }
+  for (const row of nodes.tasks.rows) {
+    const selected = state.selectedTasks.has(Number(row.dataset.row));
+    row.classList.toggle("selected-task", selected);
+    row.querySelector("[data-select-task]").setAttribute("aria-pressed", selected);
+  }
+  const label = $("task-selection-count");
+  label.hidden = !state.selectedTasks.size;
+  label.textContent = t("selected_count", { count: state.selectedTasks.size });
+}
+
+function selectTask(id, { ctrlKey = false, metaKey = false, shiftKey = false } = {}) {
+  const toggle = ctrlKey || metaKey;
+  const ids = state.visibleTasks.map((row) => row.id);
+  const anchor = ids.indexOf(state.selectionAnchor);
+  if (shiftKey && anchor >= 0) {
+    const index = ids.indexOf(id);
+    if (!toggle) state.selectedTasks.clear();
+    ids.slice(Math.min(index, anchor), Math.max(index, anchor) + 1).forEach((key) => state.selectedTasks.add(key));
+  } else {
+    if (!toggle) state.selectedTasks.clear();
+    if (toggle && state.selectedTasks.has(id)) state.selectedTasks.delete(id);
+    else state.selectedTasks.add(id);
+    state.selectionAnchor = id;
+  }
+  updateSelectionActions();
+}
+
+const taskContext = $("task-context");
+let contextAnchor;
+function closeTaskMenu(restore = false) {
+  if (!taskContext.matches(":popover-open")) return;
+  taskContext.hidePopover();
+  if (restore) nodes.tasks.querySelector(`[data-row="${contextAnchor}"] [data-select-task]`)?.focus({ preventScroll: true });
+}
+
+function openTaskMenu(event) {
+  const row = event.target.closest("[data-row]");
+  if (!row) return;
+  event.preventDefault();
+  closeTaskMenu();
+  contextAnchor = Number(row.dataset.row);
+  if (!state.selectedTasks.has(contextAnchor)) selectTask(contextAnchor);
+  taskContext.innerHTML = ["folder", "copy", "source", "pause", "resume", "restart", "delete"]
+    .filter((action) => commandRows(action).length)
+    .map((action) => `<button type="button" role="menuitem" data-command="${action}">${icon(taskActions[action].symbol)}
+      ${escape(t(taskActions[action].label))}</button>`).join("");
+  taskContext.showPopover();
+  const anchor = row.getBoundingClientRect();
+  const x = event.clientX || anchor.left + 12;
+  const y = event.clientY || anchor.bottom;
+  taskContext.style.left = `${Math.max(5, Math.min(x, innerWidth - taskContext.offsetWidth - 5))}px`;
+  taskContext.style.top = `${Math.max(5, Math.min(y, innerHeight - taskContext.offsetHeight - 5))}px`;
+  taskContext.querySelector("button")?.focus();
+}
+
+const deleteDialog = $("delete-dialog");
+const deleteForm = $("delete-form");
+let deletionIds = [];
+
+async function executeTaskAction(action, ids, deleteFiles = false) {
+  try {
+    if (["copy", "folder", "source"].includes(action)) {
+      const result = await api.taskTargets(action, ids);
+      if (result.error) throw new Error(result.error);
+      if (result.errors?.length) throw new Error(result.errors.join("\n"));
+      if (action === "copy") toast(t("url_copied", { count: ids.length }));
+      return;
     }
+    const result = await request("task_batch", { action, ids, delete_files: deleteFiles });
+    await updateQueue();
+    if (result.errors.length) toast(result.errors.map((error) => error.message).join("\n"));
+  } catch (error) {
+    toast(error.message);
   }
 }
+
+function runTaskCommand(button) {
+  const { command, scope, task } = button.dataset;
+  const ids = commandRows(command, scope, Number(task)).map((row) => row.id);
+  if (!ids.length) return;
+  if (command === "delete") {
+    deletionIds = ids;
+    deleteForm.reset();
+    $("delete-message").textContent = t(scope === "visible" ? "confirm_delete_visible" : "confirm_delete_selected", { count: ids.length });
+    deleteDialog.showModal();
+  } else {
+    void executeTaskAction(command, ids);
+  }
+}
+
+deleteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const ids = deletionIds;
+  const deleteFiles = deleteForm.elements.delete_files.checked;
+  deleteDialog.close();
+  void executeTaskAction("delete", ids, deleteFiles);
+});
 
 function renderTasks() {
   if (!state.tasks) return;
@@ -346,7 +451,10 @@ function renderTasks() {
     done: history.filter((row) => row.state === "done"), failed: history.filter((row) => row.state === "failed") };
   const fromSelectedSource = (row) => !state.taskSource || row.source === state.taskSource;
   const rows = groups[state.taskFilter].filter(fromSelectedSource);
-  if (!rows.some((row) => row.id === state.selectedTask)) state.selectedTask = null;
+  state.visibleTasks = rows;
+  const visibleIds = new Set(rows.map((row) => row.id));
+  state.selectedTasks = new Set([...state.selectedTasks].filter((id) => visibleIds.has(id)));
+  if (!visibleIds.has(state.selectionAnchor)) state.selectionAnchor = null;
   for (const item of document.querySelectorAll("[data-task-filter]")) {
     const key = item.dataset.taskFilter;
     item.setAttribute("aria-pressed", key === state.taskFilter);
@@ -356,16 +464,33 @@ function renderTasks() {
   for (const item of document.querySelectorAll("[data-task-source]")) {
     item.setAttribute("aria-pressed", item.dataset.taskSource === state.taskSource);
   }
-  const focus = document.activeElement?.dataset;
+  const focused = document.activeElement;
+  const focus = focused?.dataset;
   const dateFormat = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const html = rows.map((row) => taskRow(row, dateFormat)).join("");
+  const createdFormat = new Intl.DateTimeFormat(language, { year: "numeric", month: "numeric", day: "numeric",
+    hour: "numeric", minute: "2-digit" });
+  const html = rows.map((row) => taskRow(row, dateFormat, createdFormat)).join("");
   if (html !== taskMarkup) {
     taskMarkup = html;
-    nodes.tasks.innerHTML = html;
-    if (focus?.task && !nodes.dialog.open) {
+    const incoming = document.createElement("tbody");
+    incoming.innerHTML = html;
+    const displayed = new Map([...nodes.tasks.rows].map((row) => [row.dataset.row, row]));
+    for (const [index, row] of [...incoming.rows].entries()) {
+      const existing = displayed.get(row.dataset.row);
+      if (existing) {
+        displayed.delete(row.dataset.row);
+        for (const [cellIndex, cell] of [...row.cells].entries()) {
+          if (existing.cells[cellIndex].outerHTML !== cell.outerHTML) existing.cells[cellIndex].replaceWith(cell);
+        }
+      }
+      const target = existing || row;
+      if (nodes.tasks.rows[index] !== target) nodes.tasks.insertBefore(target, nodes.tasks.rows[index] || null);
+    }
+    for (const stale of displayed.values()) stale.remove();
+    if (focus?.task && !focused.isConnected && !nodes.dialog.open && !deleteDialog.open) {
       const row = nodes.tasks.querySelector(`[data-row="${Number(focus.task)}"]`);
-      const action = focus.historyAction ? `[data-history-action="${focus.historyAction}"]` : "[data-task-action]";
-      const target = !("selectTask" in focus) && row?.querySelector(action) || row?.querySelector("[data-select-task]");
+      const action = focus.command && taskActions[focus.command] ? row?.querySelector(`[data-command="${focus.command}"]`) : null;
+      const target = action || row?.querySelector("[data-select-task]");
       (target || nodes.tasks.closest(".task-scroll")).focus({ preventScroll: true });
     }
   }
@@ -380,7 +505,8 @@ function renderTasks() {
   const running = queue.filter((row) => row.state === "running");
   const speed = running.reduce((total, row) => total + (row.speed || 0), 0);
   $("task-transfer").querySelector("span").textContent = t("running_count", { count: running.length }) + (speed ? ` · ${bytes(speed)}/s` : "");
-  updateSelectionActions(rows);
+  if (!visibleIds.has(contextAnchor)) closeTaskMenu();
+  updateSelectionActions();
 }
 
 async function updateQueue() {
@@ -514,16 +640,24 @@ nodes.source.addEventListener("change", () => {
   });
   if (nodes.query.value.trim()) void search();
 });
+nodes.tasks.addEventListener("mousedown", (event) => {
+  if ((event.shiftKey || event.ctrlKey || event.metaKey) && !event.target.closest("[data-command]")) event.preventDefault();
+});
 nodes.tasks.addEventListener("click", (event) => {
   const row = event.target.closest("[data-row]");
-  if (!row) return;
-  const previous = nodes.tasks.querySelector(".selected-task");
-  previous?.classList.remove("selected-task");
-  previous?.querySelector("[data-select-task]").setAttribute("aria-pressed", "false");
-  state.selectedTask = Number(row.dataset.row);
-  row.classList.add("selected-task");
-  row.querySelector("[data-select-task]").setAttribute("aria-pressed", "true");
-  updateSelectionActions([...state.tasks.queue, ...state.tasks.history]);
+  if (!row || event.target.closest("[data-command]")) return;
+  selectTask(Number(row.dataset.row), event);
+  row.querySelector("[data-select-task]").focus({ preventScroll: true });
+});
+nodes.tasks.addEventListener("contextmenu", openTaskMenu);
+taskContext.addEventListener("keydown", (event) => {
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const buttons = [...taskContext.querySelectorAll("button:not(:disabled)")];
+  if (!buttons.length) return;
+  const current = buttons.indexOf(document.activeElement);
+  const index = { Home: 0, End: buttons.length - 1, ArrowUp: current - 1, ArrowDown: current + 1 }[event.key];
+  buttons[(index + buttons.length) % buttons.length].focus();
 });
 $("download").addEventListener("click", () => void enqueue());
 nodes.dialog.addEventListener("close", () => { ++state.previewTicket; });
@@ -555,6 +689,7 @@ $("file-list").addEventListener("click", (event) => {
 });
 const menus = [...document.querySelectorAll(".app-menu")];
 document.addEventListener("click", async (event) => {
+  closeTaskMenu(taskContext.contains(event.target));
   const activeMenu = event.target.closest(".app-menu");
   const menuAction = event.target.closest(".menu-items button");
   for (const menu of menus) {
@@ -586,24 +721,18 @@ document.addEventListener("click", async (event) => {
       if ("taskSource" in item) state.taskSource = item.taskSource;
       renderTasks();
     }
-    const id = Number(item.task) || state.selectedTask;
-    const historyAction = item.historyAction || (["copy", "folder"].includes(item.command) ? item.command : "");
-    const control = item.taskAction || (["pause", "resume"].includes(item.command) ? item.command : "");
-    if (historyAction && id) {
-      const result = await api.historyAction(historyAction, id);
-      if (result.error) throw new Error(result.error);
-      if (historyAction === "copy") toast(t("path_copied"));
-    }
-    if (control && id) {
-      await request(control, { id });
-      await updateQueue();
-    }
+    if (item.command) runTaskCommand(button);
   } catch (error) {
     toast(error.message);
   }
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    if (taskContext.matches(":popover-open")) {
+      closeTaskMenu(true);
+      event.preventDefault();
+      return;
+    }
     const menu = menus.find((item) => item.open);
     if (menu) {
       menu.open = false;
@@ -612,7 +741,7 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" &&
-      !nodes.dialog.open && !nodes.settingsDialog.open) {
+      !nodes.dialog.open && !nodes.settingsDialog.open && !deleteDialog.open) {
     event.preventDefault();
     void openWorkspace("discover");
     nodes.query.focus();

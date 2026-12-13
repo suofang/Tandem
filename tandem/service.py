@@ -23,6 +23,8 @@ def resolve_input(catalog, text, source="", kind="", revision="", pattern=""):
     ref = identify(text, source, kind, revision)
     if ref.source in {"hf", "ms", "kaggle"} and "/" not in ref.name:
         return resolve_short_name(catalog, ref, ref.source if explicit else "", kind, pattern)
+    if ref.source == "civitai" and not ref.name.isdecimal():
+        return resolve_short_name(catalog, ref, ref.source, ref.kind, pattern)
     if not explicit and ref.source == "ollama" and not ref.revision:
         try:
             return ref, catalog.resolve(ref, pattern)

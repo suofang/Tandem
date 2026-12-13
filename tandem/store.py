@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .i18n import LANGUAGES
 from .network import DEFAULTS, mirror_endpoints, validate_endpoint
-from .transfer import safe_path
+from .transfer import partial_paths, safe_path
 
 
 def data_home():
@@ -47,6 +47,18 @@ class Store:
                     parent INTEGER NOT NULL, child INTEGER NOT NULL, PRIMARY KEY (parent, child)
                 );
             """)
+
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+            for name, definition in {
+                "created": "REAL", "started": "REAL", "elapsed": "REAL NOT NULL DEFAULT 0",
+                "delete_files": "INTEGER NOT NULL DEFAULT 0",
+            }.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+            db.execute("CREATE TABLE IF NOT EXISTS task_sequence (singleton INTEGER PRIMARY KEY, last_id INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO task_sequence SELECT 1, COALESCE(MAX(id), 0) FROM tasks")
+            db.commit()
 
     @contextmanager
     def connect(self):
@@ -112,6 +124,7 @@ class Store:
         manifests = []
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            last_id = db.execute("SELECT last_id FROM task_sequence WHERE singleton=1").fetchone()[0]
             for asset, destination in paths:
                 manifest = source == "ollama" and asset.path.startswith("manifests/")
                 key = str(destination).casefold()
@@ -121,6 +134,8 @@ class Store:
                     same_bytes = bool(asset.sha256) and existing["sha256"].lower() == asset.sha256.lower()
                     if str(destination) != existing["destination"] or not (same_url or same_bytes):
                         raise ValueError(f"Another resource already uses {destination}. Choose a different output folder.")
+                    if existing["state"] == "deleting":
+                        raise ValueError(f"Wait for task {existing['id']} to finish deleting.")
                     ids.append(existing["id"])
                     if manifest:
                         manifests.append(existing["id"])
@@ -129,15 +144,20 @@ class Store:
                         db.execute("""UPDATE tasks SET state='queued', error='', updated=CURRENT_TIMESTAMP
                                       WHERE id=?""", (existing["id"],))
                     continue
-                inserted = db.execute("""
-                    INSERT INTO tasks (source,repo,path,url,destination,destination_key,size,sha256,
-                                       total,state,batch,manifest)
-                    VALUES (?,?,?,?,?,?,?,?,?,'queued',?,?)
-                """, (source, repo, asset.path, asset.url, str(destination), key, asset.size, asset.sha256,
-                      asset.size, batch, manifest))
-                ids.append(inserted.lastrowid)
+                last_id += 1
+                db.execute("""
+                    INSERT INTO tasks (id,source,repo,path,url,destination,destination_key,size,sha256,
+                                       total,state,batch,manifest,created)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)
+                """, (last_id, source, repo, asset.path, asset.url, str(destination), key,
+                      asset.size, asset.sha256, asset.size, batch, manifest, time.time()))
+                ids.append(last_id)
                 if manifest:
-                    manifests.append(inserted.lastrowid)
+                    manifests.append(last_id)
+            db.execute("UPDATE task_sequence SET last_id=? WHERE singleton=1", (last_id,))
+            db.executemany("""DELETE FROM dependencies WHERE parent=? AND NOT EXISTS
+                              (SELECT 1 FROM tasks WHERE id=dependencies.child)""",
+                           [(manifest,) for manifest in manifests])
             db.executemany("INSERT OR IGNORE INTO dependencies VALUES (?,?)",
                            [(manifest, task) for manifest in manifests for task in ids if task not in manifests])
             db.commit()
@@ -148,22 +168,28 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE tasks SET state='failed', error='An Ollama blob download failed.',
                           updated=CURRENT_TIMESTAMP WHERE state='queued' AND manifest=1 AND EXISTS (
-                          SELECT 1 FROM dependencies JOIN tasks AS blob ON blob.id=dependencies.child
-                          WHERE dependencies.parent=tasks.id AND blob.state='failed')""")
+                          SELECT 1 FROM dependencies LEFT JOIN tasks AS blob ON blob.id=dependencies.child
+                          WHERE dependencies.parent=tasks.id AND (blob.id IS NULL OR blob.state='failed'))""")
             row = db.execute("""SELECT * FROM tasks WHERE state='queued' AND (manifest=0 OR NOT EXISTS (
-                    SELECT 1 FROM dependencies JOIN tasks AS blob ON blob.id=dependencies.child
-                    WHERE dependencies.parent=tasks.id AND blob.state!='done'
+                    SELECT 1 FROM dependencies LEFT JOIN tasks AS blob ON blob.id=dependencies.child
+                    WHERE dependencies.parent=tasks.id AND (blob.id IS NULL OR blob.state!='done')
                 )) ORDER BY id LIMIT 1""").fetchone()
             if row:
                 db.execute("DELETE FROM task_rates WHERE id=?", (row["id"],))
-                db.execute("UPDATE tasks SET state='running', updated=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
+                db.execute("UPDATE tasks SET state='running', started=?, updated=CURRENT_TIMESTAMP WHERE id=?",
+                           (time.time(), row["id"]))
             db.commit()
             return row
 
     def recover(self):
         with self.connect() as db:
-            db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE 'queued' END
-                          WHERE state IN ('running','pausing')""")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE 'queued' END,
+                          elapsed=elapsed+COALESCE(MAX(0, CAST(strftime('%s',updated) AS REAL)-started),0),
+                          started=NULL WHERE state IN ('running','pausing')""")
+            for row in db.execute("SELECT * FROM tasks WHERE state='deleting'").fetchall():
+                self._delete_after_transfer(db, row)
+            db.commit()
 
     def tasks(self, history=None, ids=None):
         clauses, params = [], []
@@ -183,6 +209,10 @@ class Store:
         now = time.time()
         for row in tasks:
             sampled = row.pop("sampled")
+            started = row.pop("started")
+            seconds = row["elapsed"] + (max(0, now - started) if started is not None else 0)
+            row["elapsed"] = int(seconds) if row["created"] is not None or seconds else None
+            row.pop("delete_files")
             fresh = sampled is not None and 0 <= now - sampled < 5
             if row["state"] != "running" or not fresh:
                 row["speed"] = None
@@ -206,9 +236,88 @@ class Store:
 
     def finish(self, task_id, state, error=""):
         with self.connect() as db:
-            db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE ? END,
-                          error=?, updated=CURRENT_TIMESTAMP WHERE id=? AND state IN ('running','pausing')""",
-                       (state, error, task_id))
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row and row["state"] == "deleting":
+                self._delete_after_transfer(db, row)
+            else:
+                db.execute("""UPDATE tasks SET state=CASE state WHEN 'pausing' THEN 'paused' ELSE ? END,
+                              error=?, updated=CURRENT_TIMESTAMP, started=NULL,
+                              elapsed=elapsed+COALESCE(MAX(0, ?-started),0)
+                              WHERE id=? AND state IN ('running','pausing')""",
+                           (state, error, time.time(), task_id))
+            db.commit()
+
+    @staticmethod
+    def _remove_files(row, original):
+        destination = Path(row["destination"])
+        if not destination.is_absolute() or destination.parent.resolve() != destination.parent:
+            raise ValueError("The download directory has moved or is a symbolic link.")
+        paths = partial_paths(destination)
+        for path in (*paths, destination) if original else paths:
+            path.unlink(missing_ok=True)
+
+    def _delete_task(self, db, row, delete_files):
+        task_id = row["id"]
+        if delete_files:
+            running_parent = db.execute("""SELECT 1 FROM dependencies JOIN tasks ON tasks.id=dependencies.parent
+                                           WHERE dependencies.child=? AND tasks.state IN ('running','pausing')""",
+                                        (task_id,)).fetchone()
+            if running_parent:
+                raise ValueError("This file is in use by an active Ollama download.")
+            self._remove_files(row, original=True)
+        db.execute("DELETE FROM dependencies WHERE parent=?", (task_id,))
+        # A deleted unfinished blob still blocks its manifest. Re-enqueueing the manifest
+        # with a fresh blob selection replaces these missing dependency references.
+        if row["state"] == "done" and not delete_files:
+            db.execute("DELETE FROM dependencies WHERE child=?", (task_id,))
+        db.execute("DELETE FROM task_rates WHERE id=?", (task_id,))
+        db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+
+    def _delete_after_transfer(self, db, row):
+        try:
+            self._delete_task(db, row, bool(row["delete_files"]))
+        except (OSError, ValueError) as error:
+            db.execute("""UPDATE tasks SET state='failed', delete_files=0, error=?, started=NULL,
+                          elapsed=elapsed+COALESCE(MAX(0, ?-started),0), updated=CURRENT_TIMESTAMP
+                          WHERE id=?""", (str(error), time.time(), row["id"]))
+
+    def control_tasks(self, action, ids, delete_files=False):
+        eligible = {"pause": {"queued", "running"}, "resume": {"paused"},
+                    "restart": {"failed"}, "delete": {"queued", "running", "pausing", "paused", "done", "failed"}}
+        if action not in eligible:
+            raise ValueError("Unknown download action.")
+        changed, pending, errors = [], [], []
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for task_id in ids:
+                row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                if not row or row["state"] not in eligible[action]:
+                    continue
+                try:
+                    if action == "delete":
+                        if row["state"] in {"running", "pausing"}:
+                            db.execute("""UPDATE tasks SET state='deleting', delete_files=?,
+                                          updated=CURRENT_TIMESTAMP WHERE id=?""", (delete_files, task_id))
+                            pending.append(task_id)
+                        else:
+                            self._delete_task(db, row, delete_files)
+                    elif action == "pause":
+                        next_state = "pausing" if row["state"] == "running" else "paused"
+                        db.execute("UPDATE tasks SET state=?, updated=CURRENT_TIMESTAMP WHERE id=?",
+                                   (next_state, task_id))
+                    else:
+                        if action == "restart":
+                            self._remove_files(row, original=False)
+                            db.execute("UPDATE tasks SET elapsed=0, received=0, total=size WHERE id=?", (task_id,))
+                            db.execute("DELETE FROM task_rates WHERE id=?", (task_id,))
+                        db.execute("UPDATE tasks SET state='queued', error='', updated=CURRENT_TIMESTAMP WHERE id=?",
+                                   (task_id,))
+                    changed.append(task_id)
+                except (OSError, ValueError) as error:
+                    errors.append({"id": task_id, "message": str(error)})
+            db.commit()
+        return {"changed": changed, "pending": pending, "errors": errors}
 
     def pause(self, task_id):
         with self.connect() as db:

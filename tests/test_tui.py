@@ -8,7 +8,7 @@ from textual.widgets import Button, DataTable, Input, Label, Select, TabbedConte
 
 from tandem.sources import Asset, Ref, Result
 from tandem.store import Store
-from tandem.tui import FilePicker, TandemTUI
+from tandem.tui import DeleteTask, FilePicker, TandemTUI, TaskMenu
 
 
 class TerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +58,34 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("ctrl+n")
                 self.assertIsInstance(app.screen, FilePicker)
                 self.assertEqual(str(app.screen.query_one("#picker-title", Label).render()), "Add download")
+
+    async def test_task_menu_requires_confirmation_to_delete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home)
+            [task] = store.enqueue("hf", "test/repo", home, [
+                Asset("README.md", "https://example.com/readme", 5)])
+            store.claim()
+            store.finish(task, "done")
+            original = home / "README.md"
+            original.write_text("hello")
+            app = TandemTUI(store)
+            async with app.run_test(size=(110, 32)) as pilot:
+                await pilot.click("#--content-tab-history")
+                await app.update_tasks()
+                await pilot.click("#history-actions")
+                self.assertIsInstance(app.screen, TaskMenu)
+                next(button for button in app.screen.query(Button) if button.name == "delete").press()
+                await self.until(lambda: isinstance(app.screen, DeleteTask))
+                app.screen.query_one("#delete-cancel", Button).press()
+                await self.until(lambda: not isinstance(app.screen, DeleteTask))
+                self.assertEqual(store.state(task), "done")
+                await pilot.click("#history-actions")
+                next(button for button in app.screen.query(Button) if button.name == "delete").press()
+                await self.until(lambda: isinstance(app.screen, DeleteTask))
+                app.screen.query_one("#delete-submit", Button).press()
+                await self.until(lambda: store.state(task) is None)
+                self.assertEqual(original.read_text(), "hello")
 
     async def until(self, predicate):
         for _ in range(75):
