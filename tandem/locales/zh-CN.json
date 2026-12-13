@@ -217,5 +217,13 @@
   "update_download": "下载安装包",
   "resource_search": "资源搜索",
   "proxy_settings": "代理",
-  "mirror_settings": "镜像"
+  "mirror_settings": "镜像",
+  "desktop_theme": "界面皮肤",
+  "skin_fresh": "清爽（默认）",
+  "skin_fresh_description": "浅绿与暖白",
+  "skin_simple": "简洁",
+  "skin_simple_description": "黑白灰卡片布局",
+  "skin_lively": "活泼",
+  "skin_lively_description": "天蓝白与多彩实心图标",
+  "skin_preview": "选中卡片即时预览，保存后保留所选皮肤。"
 }

@@ -53,3 +53,17 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(chinese["messages"].keys(), english["messages"].keys())
             self.assertEqual(english["language"], "en")
             self.assertEqual(english["messages"]["direct"], "Add download")
+
+    def test_desktop_theme_defaults_validates_and_persists_independently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            desktop = DesktopSession(Store(home))
+            self.assertEqual(desktop.call("settings_defaults", {})["desktop_theme"], "fresh")
+            self.assertEqual(desktop.call("settings", {})["desktop_theme"], "fresh")
+            for theme in ("lively", "simple", "fresh"):
+                result = desktop.call("configure", {"settings": {"desktop_theme": theme}})
+                self.assertEqual(result["desktop_theme"], theme)
+                self.assertEqual(Store(home).settings()["desktop_theme"], theme)
+            with self.assertRaises(ValueError):
+                desktop.call("configure", {"settings": {"desktop_theme": "unknown"}})
+            self.assertEqual(Store(home).settings()["desktop_theme"], "fresh")

@@ -9,3 +9,4 @@ dist/
 node_modules/
 desktop/ui/styles.css
 desktop/assets/icons.woff2
+desktop/assets/icons-fill.woff2

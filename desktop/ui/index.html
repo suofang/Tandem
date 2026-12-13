@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Tandem</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="skins.css">
   <script src="file-tree.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -187,6 +188,30 @@
           <form id="appearance-settings" class="settings-category" data-panel="appearance" aria-labelledby="category-appearance">
             <h2><span data-i18n="appearance">界面</span></h2>
             <label class="setting"><span><span data-i18n="language">界面语言</span></span><span><select name="language" aria-label="界面语言" data-i18n-aria-label="language"></select><small class="setting-example"><span data-i18n="language_example">此设置由桌面界面和终端界面共用。</span></small></span></label>
+            <fieldset class="skin-picker" aria-describedby="skin-help">
+              <legend data-i18n="desktop_theme">界面皮肤</legend>
+              <div class="skin-choices">
+                <label class="skin-choice" data-skin="fresh">
+                  <input type="radio" name="desktop_theme" value="fresh" checked>
+                  <strong data-i18n="skin_fresh">清爽（默认）</strong>
+                  <span class="skin-mini" aria-hidden="true"><span class="skin-mini-bar"><i></i><i></i><i></i><i></i></span><span class="skin-mini-side"><b></b><b></b><b></b></span><span class="skin-mini-table"><b></b><b></b><b></b></span></span>
+                  <small data-i18n="skin_fresh_description">浅绿与暖白</small>
+                </label>
+                <label class="skin-choice" data-skin="simple">
+                  <input type="radio" name="desktop_theme" value="simple">
+                  <strong data-i18n="skin_simple">简洁</strong>
+                  <span class="skin-mini" aria-hidden="true"><span class="skin-mini-bar"><i></i><i></i><i></i><i></i></span><span class="skin-mini-side"><b></b><b></b><b></b></span><span class="skin-mini-table"><b></b><b></b><b></b></span></span>
+                  <small data-i18n="skin_simple_description">黑白灰卡片布局</small>
+                </label>
+                <label class="skin-choice" data-skin="lively">
+                  <input type="radio" name="desktop_theme" value="lively">
+                  <strong data-i18n="skin_lively">活泼</strong>
+                  <span class="skin-mini" aria-hidden="true"><span class="skin-mini-bar"><i></i><i></i><i></i><i></i></span><span class="skin-mini-side"><b></b><b></b><b></b></span><span class="skin-mini-table"><b></b><b></b><b></b></span></span>
+                  <small data-i18n="skin_lively_description">天蓝白与多彩实心图标</small>
+                </label>
+              </div>
+              <p id="skin-help" data-i18n="skin_preview">选中卡片即时预览，保存后保留所选皮肤。</p>
+            </fieldset>
             <footer class="settings-footer">
               <span class="settings-status" role="status"></span>
               <div class="field-group"><button type="button" class="button button-quiet" data-settings-reset data-i18n="settings_reset">重置</button><button type="submit" class="button button-primary" data-i18n="settings_save">保存设置</button></div>

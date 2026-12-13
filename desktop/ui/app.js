@@ -587,10 +587,15 @@ function syncProxySwitch() {
   $("proxy-state").textContent = proxy_enabled.checked ? t("enabled") : t("disabled");
 }
 
+function applyTheme(theme = "fresh") {
+  document.body.dataset.theme = theme;
+}
+
 function fillSettings(form, settings) {
   for (const field of form.elements) {
     if (!Object.hasOwn(settings, field.name)) continue;
     if (field.type === "checkbox") field.checked = settings[field.name];
+    else if (field.type === "radio") field.checked = field.value === settings[field.name];
     else field.value = settings[field.name];
   }
   if (form.id === "proxy-settings") syncProxySwitch();
@@ -608,6 +613,7 @@ function selectSettingsCategory(category) {
 async function loadSettings(opened = false) {
   try {
     state.settings = await request("settings");
+    applyTheme(state.settings.desktop_theme);
     if (language !== state.settings.language) await loadLanguage();
     if (opened && nodes.settingsDialog.open) {
       for (const form of settingsForms) {
@@ -632,6 +638,7 @@ async function saveSettings(form) {
   save.disabled = true;
   try {
     state.settings = await request("configure", { settings });
+    if (Object.hasOwn(settings, "desktop_theme") || !nodes.settingsDialog.open) applyTheme(state.settings.desktop_theme);
     if (language !== state.settings.language) await loadLanguage();
     fillSettings(form, state.settings);
     status.textContent = t("settings_saved");
@@ -645,7 +652,10 @@ async function saveSettings(form) {
 async function resetSettings(form) {
   const status = form.querySelector(".settings-status");
   try {
-    fillSettings(form, await request("settings_defaults"));
+    const defaults = await request("settings_defaults");
+    if (!nodes.settingsDialog.open) return;
+    fillSettings(form, defaults);
+    if (form.id === "appearance-settings") applyTheme(defaults.desktop_theme);
     status.textContent = t("settings_reset_pending");
   } catch (error) {
     status.textContent = error.message;
@@ -717,6 +727,10 @@ nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); vo
 for (const form of settingsForms) {
   form.addEventListener("submit", (event) => { event.preventDefault(); void saveSettings(form); });
 }
+$("appearance-settings").addEventListener("change", (event) => {
+  if (event.target.name === "desktop_theme") applyTheme(event.target.value);
+});
+nodes.settingsDialog.addEventListener("close", () => applyTheme(state.settings.desktop_theme));
 $("proxy-settings").elements.proxy_enabled.addEventListener("change", syncProxySwitch);
 nodes.source.addEventListener("change", () => {
   const allowed = sourceKinds[nodes.source.value] ?? ["model", "dataset"];

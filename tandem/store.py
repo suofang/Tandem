@@ -93,6 +93,8 @@ class Store:
                 values[key] = value
             elif key == "region" and value not in {"auto", "cn", "global"}:
                 raise ValueError("Region must be auto, cn or global.")
+            elif key == "desktop_theme" and value not in ("fresh", "simple", "lively"):
+                raise ValueError("Choose a supported desktop theme.")
             elif key == "language" and (not isinstance(value, str) or value not in LANGUAGES):
                 raise ValueError("Choose a supported interface language.")
             elif key == "proxy_enabled":

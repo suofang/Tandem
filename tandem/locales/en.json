@@ -217,5 +217,13 @@
   "update_download": "Download installer",
   "resource_search": "Resource search",
   "proxy_settings": "Proxy",
-  "mirror_settings": "Mirrors"
+  "mirror_settings": "Mirrors",
+  "desktop_theme": "Appearance theme",
+  "skin_fresh": "Fresh (default)",
+  "skin_fresh_description": "Soft green and warm white",
+  "skin_simple": "Minimal",
+  "skin_simple_description": "Grayscale cards",
+  "skin_lively": "Vivid",
+  "skin_lively_description": "Sky blue and white with colorful solid icons",
+  "skin_preview": "Choose a theme to preview it. Save settings to keep your choice."
 }

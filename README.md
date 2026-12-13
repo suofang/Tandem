@@ -34,7 +34,7 @@ Run `tdm` or `tdm tui` to open the interactive terminal interface. Use the **Res
 
 ![Tandem terminal download queue in English](docs/screenshots/terminal-queue.en.png)
 
-The screenshots show sample download tasks. Choose **Settings → Language** to switch the interface to English or Simplified Chinese.
+The screenshots show sample download tasks. Choose **Settings → Language** to switch the interface to English or Simplified Chinese. In the desktop app, **Settings → Appearance** also offers Fresh, Minimal, and Vivid themes. Select a theme to preview it, then save to keep it.
 
 ## Features
 
