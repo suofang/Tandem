@@ -1,4 +1,4 @@
-<p align="center"><img src="desktop/assets/icon.png" width="88" alt="Tandem 应用图标"></p>
+<p align="center"><img src="desktop/assets/icon.png" width="88" alt="Tandem 蓝青渐变下载箭头图标"></p>
 <h1 align="center">Tandem</h1>
 <p align="center"><strong>AI 模型与数据集下载管理器</strong></p>
 <p align="center">在桌面和终端搜索并下载 Hugging Face、ModelScope、Civitai、Ollama 和 Kaggle 的资源。</p>
@@ -15,7 +15,7 @@
 
 从应用菜单打开 **Tandem**，按状态或来源筛选任务，查看各文件的下载进度、传输速度和预计剩余时间。
 
-![Tandem 中文桌面下载工作台](docs/screenshots/download-workbench.zh-CN.png)
+![Tandem 中文桌面下载工作台，使用活泼皮肤](docs/screenshots/download-workbench.zh-CN.png)
 
 <details>
 <summary>资源库、文件选择和设置</summary>

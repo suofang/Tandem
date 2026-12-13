@@ -1,4 +1,4 @@
-<p align="center"><img src="desktop/assets/icon.png" width="88" alt="Tandem app icon"></p>
+<p align="center"><img src="desktop/assets/icon.png" width="88" alt="Tandem's blue and teal download arrow logo"></p>
 <h1 align="center">Tandem</h1>
 <p align="center"><strong>AI model and dataset download manager</strong></p>
 <p align="center">Desktop GUI and terminal TUI for Hugging Face, ModelScope, Civitai, Ollama, and Kaggle.</p>
@@ -15,7 +15,7 @@ Search across model and dataset catalogs, choose the files you need, and track l
 
 Open **Tandem** from your applications menu. Filter queued and completed downloads by status or source, and see file progress, transfer speed, and time remaining.
 
-![Tandem desktop download workbench in English](docs/screenshots/download-workbench.en.png)
+![Tandem desktop download workbench in English with the Vivid theme](docs/screenshots/download-workbench.en.png)
 
 <details>
 <summary>Resource library, file selection, and settings</summary>

@@ -142,8 +142,7 @@ async function refreshTray() {
 }
 
 function createTray() {
-  const image = nativeImage.createFromPath(assets(process.platform === "darwin" ? "trayTemplate.png" : "tray.png"));
-  if (process.platform === "darwin") image.setTemplateImage(true);
+  const image = nativeImage.createFromPath(assets(process.platform === "darwin" ? "menuBar.png" : "tray.png"));
   try {
     tray = new Tray(image);
   } catch (error) {
