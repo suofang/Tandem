@@ -104,6 +104,17 @@
           </div>
           <div class="settings-footer"><span id="settings-status" role="status"></span><button class="button button-primary">保存设置</button></div>
         </form>
+        <form id="auth-form" class="surface settings-group mt-4">
+          <h2>下载站点登录</h2>
+          <label class="setting"><span>来源站点</span><select id="auth-source">
+            <option value="hf">Hugging Face</option><option value="civitai">Civitai</option>
+            <option value="ms">ModelScope</option><option value="kaggle">Kaggle</option>
+          </select></label>
+          <label class="setting"><span>访问令牌</span><input id="auth-token" type="password" autocomplete="off" required placeholder="粘贴站点生成的令牌"></label>
+          <div class="settings-footer"><span id="auth-status" role="status">令牌保存在系统凭据库</span>
+            <div class="field-group"><button id="auth-remove" type="button" class="button button-quiet">移除</button><button type="submit" class="button button-primary">保存令牌</button></div>
+          </div>
+        </form>
       </section>
       <p id="notification" role="status" hidden></p>
     </main>

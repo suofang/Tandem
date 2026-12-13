@@ -4,7 +4,7 @@ const { Engine } = require("./engine.cjs");
 const { queueSummary } = require("./tray.cjs");
 
 const sourceHosts = new Set(["huggingface.co", "civitai.com", "modelscope.cn", "ollama.com", "www.kaggle.com"]);
-const methods = new Set(["settings", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue"]);
+const methods = new Set(["settings", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove"]);
 const assets = (...parts) => path.join(__dirname, "assets", ...parts);
 const bundled = path.join(process.resourcesPath, process.platform === "win32" ? "tdm.exe" : "tdm");
 const devCommand = process.env.TDM_PYTHON || (process.platform === "win32" ? "python" : "python3");

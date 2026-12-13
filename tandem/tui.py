@@ -9,6 +9,7 @@ from textual.screen import ModalScreen
 from textual.widgets import (Button, Checkbox, DataTable, Footer, Header, Input, Label, Select,
                              SelectionList, Static, TabbedContent, TabPane)
 
+from .credentials import TOKEN_VARIABLES
 from .desktop_api import DesktopSession
 from .service import size_text
 from .sources import SOURCES
@@ -174,6 +175,13 @@ class TandemTUI(App):
                         yield Label(caption)
                         yield Input(options[field], id=field, password=field == "proxy")
                     yield Button("Save settings", id="save", variant="primary")
+                    yield Label("Download-site access tokens")
+                    yield Select([(SOURCES[key], key) for key in TOKEN_VARIABLES],
+                                 value="hf", allow_blank=False, id="auth-source")
+                    yield Input(placeholder="Paste access token", id="auth-token", password=True)
+                    with Horizontal(classes="task-buttons"):
+                        yield Button("Save token", id="auth-set")
+                        yield Button("Remove token", id="auth-remove")
         yield Footer()
 
     def on_mount(self):
@@ -273,6 +281,18 @@ class TandemTUI(App):
                                         {"id": rows[index]["id"]})
                 await self.update_tasks()
             except (OSError, ValueError, KeyError) as error:
+                self.notify(str(error), severity="error")
+        elif action in {"auth-set", "auth-remove"}:
+            source = self.query_one("#auth-source", Select).value
+            field = self.query_one("#auth-token", Input)
+            args = {"source": source}
+            if action == "auth-set":
+                args["token"] = field.value
+                field.value = ""
+            try:
+                status = await asyncio.to_thread(self.session.call, action.replace("-", "_"), args)
+                self.notify(f"{SOURCES[source]}: {status}")
+            except (OSError, ValueError) as error:
                 self.notify(str(error), severity="error")
         elif action == "save":
             values = {key: self.query_one(f"#{key}", Input).value for key in

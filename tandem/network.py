@@ -10,6 +10,9 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import (HTTPRedirectHandler, ProxyHandler, Request, build_opener,
                             proxy_bypass)
 
+from . import __version__
+from .credentials import TOKEN_VARIABLES
+
 DEFAULTS = {
     "region": "auto",
     "proxy": "",
@@ -19,12 +22,12 @@ DEFAULTS = {
     "workers": 4,
     "destination": str(Path.home() / "Downloads" / "Tandem"),
 }
-ORIGINS = {"huggingface.co": ("hf_mirror", "HF_TOKEN"),
-           "civitai.com": ("civitai_mirror", "CIVITAI_TOKEN"),
+ORIGINS = {"huggingface.co": ("hf_mirror", "hf"),
+           "civitai.com": ("civitai_mirror", "civitai"),
            "registry.ollama.ai": ("ollama_mirror", ""),
-           "modelscope.cn": ("", "MODELSCOPE_API_TOKEN"),
-           "www.modelscope.cn": ("", "MODELSCOPE_API_TOKEN"),
-           "www.kaggle.com": ("", "KAGGLE_API_TOKEN")}
+           "modelscope.cn": ("", "ms"),
+           "www.modelscope.cn": ("", "ms"),
+           "www.kaggle.com": ("", "kaggle")}
 DOMESTIC = {"modelscope.cn", "www.modelscope.cn", "hf-mirror.com"}
 RETRIABLE = {408, 425, 429, 500, 502, 503, 504}
 
@@ -61,13 +64,20 @@ class SafeRedirect(HTTPRedirectHandler):
         old, new = urlsplit(req.full_url), urlsplit(newurl)
         if new.scheme not in ("http", "https") or (old.scheme == "https" and new.scheme != "https"):
             raise URLError("Unsafe redirect refused")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected:
+            token = req.get_header("Authorization")
+            redirected.remove_header("Authorization")
+            if token and old.scheme == new.scheme == "https" and old.netloc == new.netloc:
+                redirected.add_unredirected_header("Authorization", token)
+        return redirected
 
 
 class Network:
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, credentials=None):
         options = DEFAULTS | (settings or {})
         self.options = options
+        self.credentials = credentials
         self.domestic = options["region"] == "cn" or (options["region"] == "auto" and china_environment())
         self.default = build_opener(SafeRedirect())
         self.proxied = (build_opener(ProxyHandler({"http": options["proxy"], "https": options["proxy"]}),
@@ -76,8 +86,11 @@ class Network:
     def routes(self, url):
         parsed = urlsplit(url)
         host = parsed.hostname
-        mirror_key, token_key = ORIGINS.get(host, ("", ""))
-        token = os.environ.get(token_key, "") if token_key else ""
+        mirror_key, source = ORIGINS.get(host, ("", ""))
+        token = ""
+        if source and parsed.scheme == "https" and parsed.port in (None, 443) and parsed.username is None:
+            token = (self.credentials.token(source) if self.credentials is not None
+                     else os.environ.get(TOKEN_VARIABLES[source], ""))
         mirror = self.options.get(mirror_key, "")
         if self.domestic and mirror and not token:
             validate_endpoint(mirror)
@@ -93,7 +106,7 @@ class Network:
         last = None
         for opener, target, token in self.routes(url):
             req = Request(target, data=data, method=method, headers={
-                "User-Agent": "Tandem/0.1", "Accept-Encoding": "identity", **(headers or {}),
+                "User-Agent": f"Tandem/{__version__}", "Accept-Encoding": "identity", **(headers or {}),
             })
             if token:
                 req.add_unredirected_header("Authorization", f"Bearer {token}")

@@ -64,7 +64,10 @@ function setPage(page) {
     else button.removeAttribute("aria-current");
   });
   for (const key of Object.keys(pages)) $(`${key}-page`).hidden = key !== page;
-  if (page === "settings") void loadSettings();
+  if (page === "settings") {
+    void loadSettings();
+    void refreshCredentials();
+  }
   if (page === "queue" || page === "history") void updateQueue();
 }
 
@@ -301,6 +304,63 @@ async function saveSettings() {
     $("settings-status").textContent = error.message;
   }
 }
+
+const authStatusLabels = {
+  saved: "已保存令牌", environment: "正在使用环境变量中的令牌",
+  environment_saved: "环境变量中的令牌优先使用，另有已保存令牌",
+  missing: "尚未配置令牌", unavailable: "系统凭据库不可用，也可使用环境变量"
+};
+let credentialStates = {};
+let credentialRevision = 0;
+
+function showCredentialStatus() {
+  const current = credentialStates[$("auth-source").value];
+  $("auth-status").textContent = authStatusLabels[current] ?? "令牌保存在系统凭据库";
+  $("auth-remove").disabled = !["saved", "environment_saved"].includes(current);
+}
+
+async function refreshCredentials() {
+  const revision = ++credentialRevision;
+  try {
+    const states = await request("auth_status");
+    if (revision !== credentialRevision) return;
+    credentialStates = states;
+    showCredentialStatus();
+  } catch (error) {
+    if (revision === credentialRevision) $("auth-status").textContent = error.message;
+  }
+}
+
+async function updateCredential(method) {
+  ++credentialRevision;
+  const form = $("auth-form");
+  const source = $("auth-source").value;
+  const tokenInput = $("auth-token");
+  const args = method === "auth_set" ? { source, token: tokenInput.value } : { source };
+  if (method === "auth_set") tokenInput.value = "";
+  const save = form.querySelector('button[type="submit"]');
+  $("auth-source").disabled = true;
+  $("auth-remove").disabled = true;
+  save.disabled = true;
+  try {
+    credentialStates[source] = await request(method, args);
+    showCredentialStatus();
+  } catch (error) {
+    showCredentialStatus();
+    $("auth-status").textContent = error.message;
+  } finally {
+    $("auth-source").disabled = false;
+    save.disabled = false;
+  }
+}
+
+$("auth-form").addEventListener("submit", (event) => { event.preventDefault(); void updateCredential("auth_set"); });
+$("auth-source").addEventListener("change", () => {
+  $("auth-token").value = "";
+  showCredentialStatus();
+});
+$("auth-remove").addEventListener("click", () => void updateCredential("auth_remove"));
+showCredentialStatus();
 
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); void search(); });
 nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); void readFiles(); });

@@ -1,4 +1,4 @@
-"""Use cases shared by the Tk interface and terminal client."""
+"""Use cases shared by the desktop and terminal clients."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
+from .credentials import CredentialVault
 from .network import Network
 from .sources import CAPABILITIES, HOST_SOURCES, Catalog, identify
 from .transfer import safe_path
@@ -13,7 +14,7 @@ from .worker import start_worker
 
 
 def catalog_for(store):
-    return Catalog(Network(store.settings()))
+    return Catalog(Network(store.settings(), CredentialVault(store.home)))
 
 
 def resolve_input(catalog, text, source="", kind="", revision="", pattern=""):

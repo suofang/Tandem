@@ -10,6 +10,7 @@ import sys
 from threading import Lock
 from uuid import uuid4
 
+from .credentials import CredentialVault, TOKEN_VARIABLES
 from .service import catalog_for, enqueue, resolve_input
 from .sources import SOURCES
 from .store import Store
@@ -19,6 +20,7 @@ from .worker import start_worker
 class DesktopSession:
     def __init__(self, store):
         self.store = store
+        self.credentials = CredentialVault(store.home)
         self.previews = OrderedDict()
         self.lock = Lock()
 
@@ -28,6 +30,15 @@ class DesktopSession:
         if method == "configure":
             self.store.configure(args["settings"])
             return self.store.settings()
+        if method == "auth_status":
+            return {source: self.credentials.status(source) for source in TOKEN_VARIABLES}
+        if method in {"auth_set", "auth_remove"}:
+            source = args["source"]
+            if method == "auth_set":
+                self.credentials.set(source, args["token"])
+            else:
+                self.credentials.remove(source)
+            return self.credentials.status(source)
         if method == "tasks":
             queue = [self.public_task(row) for row in self.store.tasks(history=False)]
             history = ([self.public_task(row) for row in self.store.tasks(history=True)]

@@ -50,11 +50,18 @@ tdm settings --set workers=6
 
 未指定来源的 `命名空间/仓库` 按 Hugging Face、ModelScope、Kaggle 顺序匹配。重名时用来源参数或原始 URL 明确选择。Civitai 模型 URL 的 `modelVersionId` 或 `--revision` 可指定版本。下载权限及模型许可证由来源站点管理。
 
+### 登录下载站点
+
+在桌面 **设置 → 下载站点登录** 选择 Hugging Face、Civitai、ModelScope 或 Kaggle，粘贴站点生成的访问令牌并保存。TUI 的 **Settings → Download-site access tokens** 也能设置或移除令牌。令牌保存在系统凭据库中，桌面、终端和后台下载共用。Linux 需要运行兼容 Secret Service 的凭据服务，例如 GNOME Keyring。
+
+令牌仅用于相应站点的 HTTPS 官方端点，镜像与跨域重定向会省略令牌。完成上游站点的使用条款确认或访问审批后，再下载受限资源。Kaggle 使用新版 API 令牌。
+
+在无桌面环境中可使用 `HF_TOKEN`、`CIVITAI_TOKEN`、`MODELSCOPE_API_TOKEN` 或 `KAGGLE_API_TOKEN`。显式设置的环境变量优先生效。
+
 ### 网络
 
 - `auto` 根据本机地区和时区选择策略。`cn` 强制优先使用已配置的镜像，`global` 使用代理配置或原站。
 - Hugging Face 默认配置公开镜像 `https://hf-mirror.com`，可在设置中覆盖。ModelScope 使用原站。Civitai 和 Ollama 的兼容镜像地址由用户配置，代理可覆盖其余外部访问。Ollama 镜像用于 Registry，目录检索使用 Ollama 官网。
-- 受限资源可按站点配置进程环境变量 `HF_TOKEN`、`CIVITAI_TOKEN`、`MODELSCOPE_API_TOKEN` 或 `KAGGLE_API_TOKEN`。设置来源令牌后，相应请求通过原站或代理，令牌不会传给镜像。工作进程启动时继承环境变量。
 - `tdm settings --set region=cn --set proxy=http://127.0.0.1:7890`。镜像和代理都是可选配置。
 
 独立后台线程池并行下载多个文件。中断后保留 `.tdm-part`，在服务支持 Range 且资源身份可确认时续传。可用的文件长度和 SHA-256 用于校验。使用 `TDM_HOME` 可以隔离队列和设置。不同版本如果指向已占用的目录，可用不同的输出目录分别保存。
@@ -78,11 +85,15 @@ npm --prefix desktop test
 - 发布前在 `pyproject.toml`、`tandem/__init__.py` 和 `desktop/package.json` 更新版本号，更新 npm 锁文件并运行测试。
 
   ```bash
-  git tag -a v0.2.2 -m 'Tandem 0.2.2'
-  git push origin v0.2.2
+  git tag -a v0.2.3 -m 'Tandem 0.2.3'
+  git push origin v0.2.3
   ```
 
 选型与开发计划见 [设计记录](docs/design.md)。
+
+## 0.2.3
+
+- 增加下载站点登录设置，支持保存、替换和移除访问令牌。
 
 ## 0.2.2
 

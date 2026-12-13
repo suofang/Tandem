@@ -31,7 +31,7 @@ Version: $version
 Architecture: $arch
 Maintainer: Tandem contributors
 Depends: libc6 (>= $glibc), libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libxtst6, libnotify4, xdg-utils
-Recommends: fonts-noto-cjk | fonts-wqy-zenhei
+Recommends: fonts-noto-cjk | fonts-wqy-zenhei, gnome-keyring
 Section: net
 Priority: optional
 Description: Tandem model and dataset download manager

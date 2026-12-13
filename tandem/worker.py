@@ -11,6 +11,7 @@ import sys
 import time
 from urllib.error import HTTPError, URLError
 
+from .credentials import CredentialVault
 from .network import Network, RETRIABLE
 from .sources import Asset
 from .store import Store
@@ -62,7 +63,7 @@ def start_worker(store, idle_seconds=8):
 def transfer_task(store, row):
     task = row["id"]
     asset = Asset(row["path"], row["url"], row["size"], row["sha256"])
-    network = Network(store.settings())
+    network = Network(store.settings(), CredentialVault(store.home))
     previous = 0.0
 
     def active():
