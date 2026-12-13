@@ -110,6 +110,26 @@ def identify(raw, source="", kind="", revision=""):
     return Ref(source, kind, value, revision, path, exact_file)
 
 
+def glob_pattern(pattern):
+    """Translate simple repository path wildcards to the resolver's regex."""
+    def segment(value):
+        return "".join({"*": "[^/]*", "?": "[^/]"}.get(char, re.escape(char)) for char in value)
+
+    pattern = pattern.strip()
+    if not pattern:
+        return ""
+    if "/" not in pattern:
+        return r"(?:^|/)" + segment(pattern) + r"\Z"
+    parts = pattern.split("/")
+    pieces = []
+    for index, part in enumerate(parts):
+        if part == "**":
+            pieces.append(".*" if index == len(parts) - 1 else "(?:[^/]+/)*")
+        else:
+            pieces.append(segment(part) + ("/" if index < len(parts) - 1 else ""))
+    return r"\A" + "".join(pieces) + r"\Z"
+
+
 def filter_assets(assets, pattern, path="", exact_file=False):
     regex = re.compile(pattern) if pattern else None
     return [asset for asset in assets
@@ -148,16 +168,23 @@ class Catalog:
 
     def search(self, text, source="", kind="", limit=20):
         names = [source] if source else list(SOURCES)
+        requests = [(name, item_kind) for name in names
+                    for item_kind in ([kind] if kind else ("model", "dataset"))
+                    if item_kind in CAPABILITIES[name]]
+        if not requests:
+            return [], {}
         results, errors = {}, {}
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
-            futures = {pool.submit(self.search_source, name, text, kind, limit): name for name in names}
+        with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            futures = {pool.submit(self.search_source, name, text, item_kind, limit): (name, item_kind)
+                       for name, item_kind in requests}
             for future in as_completed(futures):
-                name = futures[future]
+                name, item_kind = futures[future]
                 try:
-                    results[name] = future.result()
+                    results[name, item_kind] = future.result()
                 except Exception as error:
-                    errors[name] = str(error)
-        return [row for name in names for row in results.get(name, [])], errors
+                    errors.setdefault(name, []).append(f"{item_kind}: {error}")
+        return ([row for entry in requests for row in results.get(entry, [])],
+                {name: " · ".join(messages) for name, messages in errors.items()})
 
     def search_source(self, source, text, kind="", limit=20):
         if kind and kind not in CAPABILITIES[source]:

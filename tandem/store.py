@@ -2,12 +2,14 @@
 
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
+import time
 from uuid import uuid4
 
-from .network import DEFAULTS, validate_endpoint
+from .network import DEFAULTS, mirror_endpoints, validate_endpoint
 from .transfer import safe_path
 
 
@@ -36,6 +38,9 @@ class Store:
                     error TEXT NOT NULL DEFAULT '', updated TEXT DEFAULT CURRENT_TIMESTAMP,
                     batch TEXT NOT NULL, manifest INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS task_rates (
+                    id INTEGER PRIMARY KEY, speed REAL NOT NULL, sampled REAL NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks(state, id);
                 CREATE TABLE IF NOT EXISTS dependencies (
                     parent INTEGER NOT NULL, child INTEGER NOT NULL, PRIMARY KEY (parent, child)
@@ -53,7 +58,15 @@ class Store:
 
     def settings(self):
         with self.connect() as db:
-            return DEFAULTS | {row["key"]: json.loads(row["value"]) for row in db.execute("SELECT * FROM settings")}
+            return self._settings(db)
+
+    @staticmethod
+    def _settings(db):
+        saved = {row["key"]: json.loads(row["value"]) for row in db.execute("SELECT * FROM settings")}
+        settings = DEFAULTS | saved
+        if "proxy_enabled" not in saved:
+            settings["proxy_enabled"] = bool(settings["proxy"])
+        return settings
 
     def configure(self, values):
         values = dict(values)
@@ -67,12 +80,24 @@ class Store:
                 values[key] = value
             elif key == "region" and value not in {"auto", "cn", "global"}:
                 raise ValueError("Region must be auto, cn or global.")
-            elif key.endswith("_mirror") or key == "proxy":
-                validate_endpoint(value, key == "proxy")
+            elif key == "proxy_enabled":
+                if isinstance(value, str) and value.lower() in {"true", "false"}:
+                    values[key] = value.lower() == "true"
+                elif not isinstance(value, bool):
+                    raise ValueError("Proxy enabled must be true or false.")
+            elif key.endswith("_mirror"):
+                values[key] = ", ".join(mirror_endpoints(value))
+            elif key == "proxy":
+                validate_endpoint(value, proxy=True)
             elif key == "destination" and not str(value).strip():
                 raise ValueError("Choose a download folder.")
         with self.connect() as db:
-            db.execute("BEGIN")
+            db.execute("BEGIN IMMEDIATE")
+            if "proxy" in values and "proxy_enabled" not in values:
+                values["proxy_enabled"] = bool(values["proxy"])
+            merged = self._settings(db) | values
+            if merged["proxy_enabled"] and not merged["proxy"]:
+                raise ValueError("Enter a proxy address before enabling the proxy.")
             db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)",
                            [(key, json.dumps(value)) for key, value in values.items()])
             db.commit()
@@ -127,6 +152,7 @@ class Store:
                     WHERE dependencies.parent=tasks.id AND blob.state!='done'
                 )) ORDER BY id LIMIT 1""").fetchone()
             if row:
+                db.execute("DELETE FROM task_rates WHERE id=?", (row["id"],))
                 db.execute("UPDATE tasks SET state='running', updated=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
             db.commit()
             return row
@@ -143,23 +169,37 @@ class Store:
         if ids is not None:
             if not ids:
                 return []
-            clauses.append(f"id IN ({','.join('?' for _ in ids)})")
+            clauses.append(f"tasks.id IN ({','.join('?' for _ in ids)})")
             params.extend(ids)
-        sql = "SELECT * FROM tasks"
+        sql = """SELECT tasks.*, task_rates.speed AS speed, task_rates.sampled AS sampled
+                 FROM tasks LEFT JOIN task_rates USING (id)"""
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         with self.connect() as db:
-            return [dict(row) for row in db.execute(sql + " ORDER BY id DESC", params)]
+            tasks = [dict(row) for row in db.execute(sql + " ORDER BY tasks.id DESC", params)]
+        now = time.time()
+        for row in tasks:
+            sampled = row.pop("sampled")
+            fresh = sampled is not None and 0 <= now - sampled < 5
+            if row["state"] != "running" or not fresh:
+                row["speed"] = None
+            row["eta"] = (math.ceil(max(row["total"] - row["received"], 0) / row["speed"])
+                          if row["speed"] and row["total"] is not None else None)
+        return tasks
 
     def state(self, task_id):
         with self.connect() as db:
             row = db.execute("SELECT state FROM tasks WHERE id=?", (task_id,)).fetchone()
             return row["state"] if row else None
 
-    def progress(self, task_id, received, total):
+    def progress(self, task_id, received, total, speed=0):
         with self.connect() as db:
-            db.execute("""UPDATE tasks SET received=?, total=?, updated=CURRENT_TIMESTAMP
-                          WHERE id=? AND state='running'""", (received, total, task_id))
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("""UPDATE tasks SET received=?, total=?, updated=CURRENT_TIMESTAMP
+                          WHERE id=? AND state='running'""", (received, total, task_id)).rowcount
+            if changed:
+                db.execute("INSERT OR REPLACE INTO task_rates VALUES (?, ?, ?)", (task_id, speed, time.time()))
+            db.commit()
 
     def finish(self, task_id, state, error=""):
         with self.connect() as db:

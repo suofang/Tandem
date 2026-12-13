@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Tandem</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="file-tree.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body class="min-h-screen bg-paper text-ink">
@@ -91,26 +92,33 @@
         <form id="settings-form">
           <div class="surface settings-group">
             <h2><i aria-hidden="true" class="ph ph-hard-drives"></i>下载设置</h2>
-            <label class="setting"><span>默认保存目录</span><div class="field-group"><input name="destination" aria-label="默认保存目录" required><button type="button" class="button button-quiet" data-folder="settings"><i aria-hidden="true" class="ph ph-folder-open"></i>选择</button></div></label>
-            <label class="setting"><span>并行下载数</span><input name="workers" type="number" min="1" max="16" required></label>
+            <div class="setting"><label for="settings-destination">默认保存目录</label><div>
+              <div class="field-group"><input id="settings-destination" name="destination" required><button type="button" class="button button-quiet" data-folder="settings"><i aria-hidden="true" class="ph ph-folder-open"></i>选择</button></div>
+              <small class="setting-example">示例：<code>~/Downloads/Tandem</code></small>
+            </div></div>
+            <label class="setting"><span>并行下载数</span><span><input name="workers" aria-label="并行下载数" type="number" min="1" max="16" required><small class="setting-example">示例：同时下载 4 个文件（范围 1–16）</small></span></label>
           </div>
           <div class="surface settings-group">
             <h2><i aria-hidden="true" class="ph ph-globe-simple"></i>网络与镜像</h2>
-            <label class="setting"><span>地区策略</span><select name="region"><option value="auto">自动判断</option><option value="cn">国内镜像优先</option><option value="global">全球</option></select></label>
-            <label class="setting"><span>HTTP(S) 代理</span><input name="proxy" type="password" placeholder="可选"></label>
-            <label class="setting"><span>Hugging Face 镜像</span><input name="hf_mirror" type="url" placeholder="可选"></label>
-            <label class="setting"><span>Civitai 镜像</span><input name="civitai_mirror" type="url" placeholder="可选"></label>
-            <label class="setting"><span>Ollama 镜像</span><input name="ollama_mirror" type="url" placeholder="可选"></label>
+            <label class="setting"><span>地区策略</span><span><select name="region" aria-label="地区策略"><option value="auto">自动判断</option><option value="cn">国内镜像优先</option><option value="global">全球</option></select><small class="setting-example">示例：选择「国内镜像优先」以优先使用已填好的镜像。</small></span></label>
+            <div class="setting"><label for="proxy-url">HTTP(S) 代理</label><div>
+              <div class="field-group"><input id="proxy-url" name="proxy" type="password" placeholder="http://127.0.0.1:7890"><label class="proxy-toggle"><input type="checkbox" name="proxy_enabled" role="switch" aria-label="启用 HTTP(S) 代理"><span class="switch-track" aria-hidden="true"></span><span id="proxy-state">已停用</span></label></div>
+              <small class="setting-example">示例：<code>http://127.0.0.1:7890</code>。停用会保留地址，改用系统网络设置。</small>
+            </div></div>
+            <label class="setting"><span>Hugging Face 镜像</span><span><input name="hf_mirror" aria-label="Hugging Face 镜像" placeholder="英文逗号分隔"><small class="setting-example">格式示例：<code>https://hf-mirror.com, https://hf-mirror.example</code></small></span></label>
+            <label class="setting"><span>Civitai 镜像</span><span><input name="civitai_mirror" aria-label="Civitai 镜像" placeholder="英文逗号分隔"><small class="setting-example">格式示例：<code>https://civitai-mirror.example, https://civitai-backup.example</code></small></span></label>
+            <label class="setting"><span>Ollama 镜像</span><span><input name="ollama_mirror" aria-label="Ollama 镜像" placeholder="英文逗号分隔"><small class="setting-example">格式示例：<code>https://ollama-mirror.example, https://ollama-backup.example</code></small></span></label>
+            <p class="setting-example">镜像用英文逗号分隔，按填写顺序尝试。</p>
           </div>
           <div class="settings-footer"><span id="settings-status" role="status"></span><button class="button button-primary">保存设置</button></div>
         </form>
         <form id="auth-form" class="surface settings-group mt-4">
           <h2>下载站点登录</h2>
-          <label class="setting"><span>来源站点</span><select id="auth-source">
+          <label class="setting"><span>来源站点</span><span><select id="auth-source" aria-label="来源站点">
             <option value="hf">Hugging Face</option><option value="civitai">Civitai</option>
             <option value="ms">ModelScope</option><option value="kaggle">Kaggle</option>
-          </select></label>
-          <label class="setting"><span>访问令牌</span><input id="auth-token" type="password" autocomplete="off" required placeholder="粘贴站点生成的令牌"></label>
+          </select><small class="setting-example">示例：为 Hugging Face 配置该站点生成的令牌。</small></span></label>
+          <label class="setting"><span>访问令牌</span><span><input id="auth-token" type="password" autocomplete="off" required aria-label="访问令牌" placeholder="粘贴站点生成的令牌"><small class="setting-example">格式示例：<code>hf_…</code>。不同站点的令牌格式可能不同。</small></span></label>
           <div class="settings-footer"><span id="auth-status" role="status">令牌保存在系统凭据库</span>
             <div class="field-group"><button id="auth-remove" type="button" class="button button-quiet">移除</button><button type="submit" class="button button-primary">保存令牌</button></div>
           </div>
@@ -134,12 +142,13 @@
         </div>
         <div class="grid grid-cols-[10rem_minmax(0,1fr)_auto] items-end gap-3 max-sm:grid-cols-1">
           <label class="stacked-field">版本 / 标签<input name="revision" placeholder="默认版本"></label>
-          <label class="stacked-field">路径正则<input name="pattern" placeholder="例如 \.safetensors$"></label>
+          <label class="stacked-field">路径通配符<input name="pattern" placeholder="例如 *.safetensors" aria-describedby="pattern-help"></label>
           <button class="button button-quiet" id="read-files" type="submit"><i aria-hidden="true" class="ph ph-funnel-simple"></i>读取文件</button>
         </div>
+        <p id="pattern-help" class="setting-example"><code>*</code> 任意字符，<code>?</code> 单个字符，<code>**</code> 跨目录。<code>*.safetensors</code> 匹配各目录的同类文件，<code>data/**/*.parquet</code> 匹配 data 及其子目录。</p>
         <div id="file-results" class="file-results" hidden>
           <div class="file-heading"><label><input id="check-all" type="checkbox"> 全选文件</label><span id="file-count"></span></div>
-          <div id="file-list"></div>
+          <div id="file-list" aria-label="文件目录"></div>
         </div>
         <label class="stacked-field">保存目录<span class="field-group"><input name="destination" aria-label="保存目录"><button type="button" class="button button-quiet" data-folder="preview"><i aria-hidden="true" class="ph ph-folder-open"></i>选择</button></span></label>
         <label class="flat-option"><input name="flat" type="checkbox">直接保存到此目录</label>

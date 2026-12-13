@@ -3,6 +3,7 @@
 const api = window.tandem;
 const $ = (id) => document.getElementById(id);
 const sourceNames = { hf: "Hugging Face", ms: "ModelScope", civitai: "Civitai", ollama: "Ollama", kaggle: "Kaggle" };
+const sourceKinds = { civitai: ["model"], ollama: ["model"], kaggle: ["dataset"] };
 const states = { queued: "等待下载", running: "下载中", pausing: "正在暂停", paused: "已暂停", done: "已完成", failed: "失败" };
 const pages = {
   discover: ["资源库", "跨平台搜索模型与数据集。"],
@@ -17,7 +18,7 @@ const nodes = {
 };
 const state = {
   page: "discover", kind: "", results: [], settings: {}, queue: [],
-  searchTicket: 0, previewTicket: 0, preview: null, selected: new Set(), fileLimit: 200
+  searchTicket: 0, previewTicket: 0, preview: null, selected: new Set(), expanded: new Set(), fileLimit: 200
 };
 let updateInFlight = false, queueSignature = "", toastTimer;
 
@@ -90,8 +91,9 @@ async function search() {
     if (ticket !== state.searchTicket) return;
     state.results = results;
     nodes.status.textContent = `${results.length} 条结果`;
-    renderResults();
     const errorsList = Object.entries(errors);
+    renderResults(Boolean(nodes.source.value && errorsList.length));
+    nodes.errors.open = Boolean(nodes.source.value && errorsList.length);
     nodes.errors.hidden = !errorsList.length;
     nodes.errors.querySelector("ul").innerHTML = errorsList.map(([key, value]) =>
       `<li>${escape(sourceNames[key] || key)} · ${escape(value)}</li>`).join("");
@@ -102,9 +104,11 @@ async function search() {
   }
 }
 
-function renderResults() {
+function renderResults(unavailable) {
   if (!state.results.length) {
-    nodes.results.innerHTML = empty("magnifying-glass", "没有匹配结果", "试试其他关键词、资源类型或来源。");
+    nodes.results.innerHTML = unavailable ?
+      empty("globe-simple", "该来源暂不可用", "请查看上方的错误详情。") :
+      empty("magnifying-glass", "没有匹配结果", "试试其他关键词、资源类型或来源。");
     return;
   }
   const header = `<div class="table-head"><span>资源名称</span><span>来源</span><span class="kind-name">类型</span><span class="text-right">操作</span></div>`;
@@ -165,6 +169,8 @@ async function readFiles() {
     });
     if (ticket !== state.previewTicket || !nodes.dialog.open) return;
     state.preview = value;
+    state.fileTree = buildFileTree(value.files);
+    state.expanded.clear();
     state.selected = new Set(value.files.map((_, index) => index));
     state.fileLimit = 200;
     $("file-status").textContent = "";
@@ -177,23 +183,46 @@ async function readFiles() {
 }
 
 function updateSelection() {
-  const files = state.preview.files;
   const count = state.selected.size;
   const all = $("check-all");
-  all.checked = count === files.length && count > 0;
-  all.indeterminate = count > 0 && count < files.length;
-  $("file-count").textContent = `已选 ${count} / ${files.length}`;
+  all.checked = count === state.preview.files.length && count > 0;
+  all.indeterminate = count > 0 && !all.checked;
+  $("file-count").textContent = `已选 ${count} / ${state.preview.files.length}`;
   $("download").disabled = count === 0;
+  $("file-list").querySelectorAll("input[data-node]").forEach((checkbox) => {
+    const node = state.fileTree.byId.get(Number(checkbox.dataset.node));
+    const selected = node.indices.filter((index) => state.selected.has(index)).length;
+    checkbox.checked = selected === node.indices.length;
+    checkbox.indeterminate = selected > 0 && !checkbox.checked;
+  });
 }
 
 function renderFiles() {
-  const files = state.preview.files;
+  let remaining = state.fileLimit;
+  let hasMore = false;
+  function entries(directory) {
+    let html = "";
+    for (const node of directory.children.values()) {
+      if (remaining-- <= 0) {
+        hasMore = true;
+        break;
+      }
+      const expanded = state.expanded.has(node.id);
+      const label = escape(node.name);
+      const toggle = node.children ?
+        `<button type="button" class="tree-expand" data-expand="${node.id}" aria-expanded="${expanded}" aria-label="${expanded ? "折叠" : "展开"} ${label}">${icon("caret-down")}</button>` : "";
+      html += `<li><div class="file-row ${node.children ? "folder-row" : ""}">${toggle}
+        <label title="${escape(node.file?.path ?? node.name)}"><input type="checkbox" data-node="${node.id}">
+        ${icon(node.children ? "folder-open" : "file")}<span>${label}</span></label>
+        <small>${node.children ? `${node.indices.length} 个文件` : bytes(node.file.size)}</small>
+        </div>${expanded ? `<ul>${entries(node)}</ul>` : ""}</li>`;
+    }
+    return html;
+  }
   $("file-results").hidden = false;
-  $("file-list").innerHTML = files.slice(0, state.fileLimit).map((file, index) => `<label class="file-row">
-    <input type="checkbox" value="${index}" ${state.selected.has(index) ? "checked" : ""}>
-    <span title="${escape(file.path)}">${escape(file.path)}</span><small>${bytes(file.size)}</small>
-  </label>`).join("") + (files.length > state.fileLimit ?
-    `<button id="more-files" type="button" class="button button-quiet m-2">显示更多文件</button>` : "");
+  const tree = entries(state.fileTree.root);
+  $("file-list").innerHTML = `<ul class="file-tree">${tree}</ul>` + (hasMore ?
+    '<button id="more-files" type="button" class="button button-quiet m-2">显示更多文件</button>' : "");
   updateSelection();
 }
 
@@ -216,6 +245,13 @@ async function enqueue() {
   }
 }
 
+function remainingTime(eta) {
+  if (eta == null) return "—";
+  if (eta < 60) return `${eta} 秒`;
+  if (eta < 3600) return `${Math.floor(eta / 60)} 分 ${eta % 60} 秒`;
+  return `${Math.floor(eta / 3600)} 小时 ${Math.floor(eta / 60) % 60} 分`;
+}
+
 function renderTasks(rows, history) {
   if (!rows.length) return empty(history ? "clock-counter-clockwise" : "tray",
     history ? "暂无下载历史" : "队列为空",
@@ -231,11 +267,16 @@ function renderTasks(rows, history) {
       <div class="task-info"><strong title="${escape(row.path)}">${escape(row.path)}</strong>
         <small title="${escape(row.error || row.destination)}">${escape(row.error || row.repo)}</small>
         ${!history && pct !== null ? `<progress max="100" value="${pct}" aria-label="文件下载进度"></progress>` : ""}
+        ${history ? "" : `<small class="task-metrics">速度 ${row.speed == null ? "—" : bytes(row.speed) + "/s"} · 预计剩余 ${remainingTime(row.eta)}</small>` }
       </div>
       <div class="task-state" data-status="${escape(row.state)}">${escape(states[row.state] || row.state)}
         <small>${pct === null ? bytes(row.received) : bytes(row.received) + " / " + bytes(row.total)}</small>
       </div>
-      ${action ? `<button class="button button-quiet icon-button" data-task-action="${action}" data-task="${row.id}" aria-label="${actionText}" title="${actionText}">${icon(symbol)}</button>` : ""}
+      <div class="task-actions">
+        ${history ? `<button class="button button-quiet" type="button" data-history-action="copy" data-task="${row.id}">复制路径</button>
+          <button class="button button-quiet" type="button" data-history-action="folder" data-task="${row.id}">打开目录</button>` : ""}
+        ${action ? `<button class="button button-quiet icon-button" data-task-action="${action}" data-task="${row.id}" aria-label="${actionText}" title="${actionText}">${icon(symbol)}</button>` : ""}
+      </div>
     </article>`;
   }).join("");
 }
@@ -268,10 +309,11 @@ async function updateQueue() {
     if (signature !== queueSignature) {
       queueSignature = signature;
       updateOverview(queue);
-      const focused = document.activeElement?.dataset.task;
+      const focused = document.activeElement?.dataset;
+      const action = focused?.historyAction ? `[data-history-action="${focused.historyAction}"]` : '[data-task-action]';
       nodes.queue.innerHTML = renderTasks(queue, false);
       if (page === "history") nodes.history.innerHTML = renderTasks(history, true);
-      if (focused && !nodes.dialog.open) document.querySelector(`#${page}-page [data-task="${Number(focused)}"]`)?.focus({ preventScroll: true });
+      if (focused?.task && !nodes.dialog.open) document.querySelector(`#${page}-page [data-task="${Number(focused.task)}"]${action}`)?.focus({ preventScroll: true });
     }
   } catch {
     document.querySelector(".connection").dataset.state = "offline";
@@ -281,13 +323,23 @@ async function updateQueue() {
   }
 }
 
+function syncProxySwitch() {
+  const { proxy, proxy_enabled } = nodes.settings.elements;
+  proxy.disabled = !proxy_enabled.checked;
+  proxy.required = proxy_enabled.checked;
+  $("proxy-state").textContent = proxy_enabled.checked ? "已启用" : "已停用";
+}
+
 async function loadSettings() {
   try {
     state.settings = await request("settings");
     if (state.page === "settings") {
       for (const [key, value] of Object.entries(state.settings)) {
-        if (nodes.settings.elements[key]) nodes.settings.elements[key].value = value;
+        const input = nodes.settings.elements[key];
+        if (input?.type === "checkbox") input.checked = Boolean(value);
+        else if (input) input.value = value;
       }
+      syncProxySwitch();
     }
   } catch (error) {
     $("settings-status").textContent = error.message;
@@ -297,6 +349,8 @@ async function loadSettings() {
 async function saveSettings() {
   const settings = Object.fromEntries(new FormData(nodes.settings));
   settings.workers = Number(settings.workers);
+  settings.proxy = nodes.settings.elements.proxy.value;
+  settings.proxy_enabled = nodes.settings.elements.proxy_enabled.checked;
   try {
     state.settings = await request("configure", { settings });
     $("settings-status").textContent = "设置已保存";
@@ -322,7 +376,8 @@ function showCredentialStatus() {
 async function refreshCredentials() {
   const revision = ++credentialRevision;
   try {
-    const states = await request("auth_status");
+    const sourceKinds = { civitai: ["model"], ollama: ["model"], kaggle: ["dataset"] };
+const states = await request("auth_status");
     if (revision !== credentialRevision) return;
     credentialStates = states;
     showCredentialStatus();
@@ -365,27 +420,44 @@ showCredentialStatus();
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); void search(); });
 nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); void readFiles(); });
 nodes.settings.addEventListener("submit", (event) => { event.preventDefault(); void saveSettings(); });
-nodes.source.addEventListener("change", () => { if (nodes.query.value.trim()) void search(); });
+nodes.settings.elements.proxy_enabled.addEventListener("change", syncProxySwitch);
+nodes.source.addEventListener("change", () => {
+  const allowed = sourceKinds[nodes.source.value] ?? ["model", "dataset"];
+  if (state.kind && !allowed.includes(state.kind)) state.kind = "";
+  document.querySelectorAll("[data-kind]").forEach((button) => {
+    button.disabled = Boolean(button.dataset.kind && !allowed.includes(button.dataset.kind));
+    button.setAttribute("aria-pressed", button.dataset.kind === state.kind);
+  });
+  if (nodes.query.value.trim()) void search();
+});
 $("direct").addEventListener("click", () => void openPreview());
 $("download").addEventListener("click", () => void enqueue());
 nodes.dialog.addEventListener("close", () => { ++state.previewTicket; });
 $("check-all").addEventListener("change", (event) => {
   state.selected = new Set(event.target.checked ? state.preview.files.map((_, index) => index) : []);
-  renderFiles();
-  $("check-all").focus();
+  updateSelection();
 });
 $("file-list").addEventListener("change", (event) => {
   if (event.target.type !== "checkbox") return;
-  const index = Number(event.target.value);
-  if (event.target.checked) state.selected.add(index);
-  else state.selected.delete(index);
+  const node = state.fileTree.byId.get(Number(event.target.dataset.node));
+  for (const index of node.indices) {
+    if (event.target.checked) state.selected.add(index);
+    else state.selected.delete(index);
+  }
   updateSelection();
 });
 $("file-list").addEventListener("click", (event) => {
-  if (event.target.id !== "more-files") return;
-  state.fileLimit += 200;
-  renderFiles();
-  $("more-files")?.focus();
+  const toggle = event.target.closest("[data-expand]");
+  if (toggle) {
+    const id = Number(toggle.dataset.expand);
+    if (!state.expanded.delete(id)) state.expanded.add(id);
+    renderFiles();
+    $("file-list").querySelector(`[data-expand="${id}"]`)?.focus({ preventScroll: true });
+  } else if (event.target.id === "more-files") {
+    state.fileLimit += 200;
+    renderFiles();
+    $("more-files")?.focus();
+  }
 });
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button");
@@ -404,6 +476,11 @@ document.addEventListener("click", async (event) => {
     if (item.folder) {
       const value = await api.folder();
       if (value) nodes[item.folder].elements.destination.value = value;
+    }
+    if (item.historyAction) {
+      const result = await api.historyAction(item.historyAction, Number(item.task));
+      if (result.error) throw new Error(result.error);
+      if (item.historyAction === "copy") toast("已复制路径");
     }
     if (item.taskAction) {
       await request(item.taskAction, { id: Number(item.task) });
@@ -424,6 +501,7 @@ if (navigator.platform.toLowerCase().includes("mac")) {
   document.querySelector(".search-box kbd").textContent = "⌘ K";
 }
 api.onQueue(() => setPage("queue"));
+syncProxySwitch();
 void loadSettings();
 void updateQueue();
 setInterval(updateQueue, 1300);

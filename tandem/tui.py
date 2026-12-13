@@ -1,18 +1,22 @@
 """Interactive terminal client for Tandem."""
 
 import asyncio
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (Button, Checkbox, DataTable, Footer, Header, Input, Label, Select,
-                             SelectionList, Static, TabbedContent, TabPane)
+                             Static, TabbedContent, TabPane, Tree)
 
 from .credentials import TOKEN_VARIABLES
 from .desktop_api import DesktopSession
 from .service import size_text
-from .sources import SOURCES
+from .sources import CAPABILITIES, SOURCES
 from .store import Store
 from .worker import start_worker
 
@@ -37,6 +41,8 @@ class FilePicker(ModalScreen):
         self.session = session
         self.result = result or {}
         self.preview = None
+        self.selected = set()
+        self.file_nodes = []
 
     def compose(self) -> ComposeResult:
         with Vertical(id="picker"):
@@ -47,9 +53,10 @@ class FilePicker(ModalScreen):
                 yield Select(KIND_OPTIONS, value=self.result.get("kind", ""), allow_blank=False, id="picker-kind")
             with Horizontal(id="picker-filters"):
                 yield Input(placeholder="Revision / tag", id="picker-revision")
-                yield Input(placeholder="Path regex, e.g. \\.safetensors$", id="picker-pattern")
+                yield Input(placeholder="Wildcard, e.g. *.safetensors", id="picker-pattern")
                 yield Button("Read files", id="read-files")
-            yield SelectionList(id="picker-files")
+            yield Label("Examples: *.safetensors · data/**/*.parquet · Enter to select")
+            yield Tree("Files", id="picker-files")
             yield Input(self.session.store.settings()["destination"], placeholder="Save to", id="picker-destination")
             yield Checkbox("Save directly in this directory", id="picker-flat")
             with Horizontal(id="picker-actions"):
@@ -57,13 +64,17 @@ class FilePicker(ModalScreen):
                 yield Button("Queue files", variant="primary", id="queue-files", disabled=True)
 
     def on_mount(self):
+        self.query_one("#picker-files", Tree).show_root = False
         if self.result:
             self.run_worker(self.read_files(), group="files", exclusive=True)
 
     async def read_files(self):
         self.preview = None
-        files = self.query_one("#picker-files", SelectionList)
-        files.clear_options()
+        files = self.query_one("#picker-files", Tree)
+        files.clear()
+        files.root.expand()
+        self.file_nodes.clear()
+        self.selected.clear()
         status = self.query_one("#picker-status", Static)
         status.update("Reading repository…")
         read = self.query_one("#read-files", Button)
@@ -79,14 +90,46 @@ class FilePicker(ModalScreen):
         try:
             self.preview = await asyncio.to_thread(self.session.call, "resolve", values)
             assets = self.preview["files"]
-            files.add_options([(Text(f"{row['path']}    {size_text(row['size'])}"), i, True)
-                               for i, row in enumerate(assets)])
-            status.update(f"{len(assets)} files")
-            self.query_one("#queue-files", Button).disabled = not assets
+            self.selected = set(range(len(assets)))
+            directories = {}
+            for index, row in enumerate(assets):
+                segments = row["path"].split("/")
+                parent = files.root
+                folder = ""
+                for name in segments[:-1]:
+                    folder += name + "/"
+                    if folder not in directories:
+                        child = parent.add("", (name, []))
+                        directories[folder] = child
+                        self.file_nodes.append(child)
+                    parent = directories[folder]
+                    parent.data[1].append(index)
+                child = parent.add_leaf("", (f"{segments[-1]}    {size_text(row['size'])}", [index]))
+                self.file_nodes.append(child)
+            self.update_file_marks()
         except (OSError, ValueError, KeyError) as error:
             status.update(str(error))
         finally:
             read.disabled = False
+
+    def update_file_marks(self):
+        for node in self.file_nodes:
+            label, indices = node.data
+            count = sum(index in self.selected for index in indices)
+            mark = "✓" if count == len(indices) else "–" if count else " "
+            node.set_label(Text(f"[{mark}] {label}"))
+        self.query_one("#picker-status", Static).update(f"{len(self.selected)} selected")
+        self.query_one("#queue-files", Button).disabled = not self.selected
+
+    def on_tree_node_selected(self, event):
+        if event.node.data is None:
+            return
+        indices = set(event.node.data[1])
+        if indices <= self.selected:
+            self.selected.difference_update(indices)
+        else:
+            self.selected.update(indices)
+        self.update_file_marks()
 
     async def on_button_pressed(self, event):
         if event.button.id == "read-files":
@@ -94,7 +137,7 @@ class FilePicker(ModalScreen):
         elif event.button.id == "queue-files":
             values = {
                 "preview": self.preview["id"],
-                "indices": self.query_one("#picker-files", SelectionList).selected,
+                "indices": sorted(self.selected),
                 "destination": self.query_one("#picker-destination", Input).value,
                 "flat": self.query_one("#picker-flat", Checkbox).value
             }
@@ -158,27 +201,34 @@ class TandemTUI(App):
                 yield DataTable(id="history-table", cursor_type="row")
                 with Horizontal(classes="task-buttons"):
                     yield Button("Retry selected", id="retry")
+                    yield Button("Copy path", id="copy-path")
+                    yield Button("Open folder", id="open-folder")
             with TabPane("Settings", id="settings"):
                 with VerticalScroll(id="settings-fields"):
                     options = self.session.store.settings()
                     yield Label("Default destination")
-                    yield Input(str(options["destination"]), id="destination")
-                    yield Label("Parallel downloads (1–16)")
+                    yield Input(str(options["destination"]), placeholder="~/Downloads/Tandem", id="destination")
+                    yield Label("Parallel downloads (1–16, e.g. 4)")
                     yield Input(str(options["workers"]), type="integer", id="workers")
-                    yield Label("Region routing")
+                    yield Label("Region routing, e.g. China mirror first")
                     yield Select([("Automatic", "auto"), ("China mirror first", "cn"), ("Global", "global")],
                                  value=options["region"], allow_blank=False, id="region")
+                    yield Checkbox("Enable HTTP(S) proxy", value=options["proxy_enabled"], id="proxy-enabled")
+                    examples = {"proxy": "http://127.0.0.1:7890", "hf_mirror": "https://hf-mirror.com, https://hf-mirror.example",
+                                "civitai_mirror": "https://civitai-mirror.example, https://civitai-backup.example",
+                                "ollama_mirror": "https://ollama-mirror.example, https://ollama-backup.example"}
                     for field, caption in {
                         "proxy": "HTTP(S) proxy", "hf_mirror": "Hugging Face mirror",
                         "civitai_mirror": "Civitai mirror", "ollama_mirror": "Ollama mirror"
                     }.items():
-                        yield Label(caption)
-                        yield Input(options[field], id=field, password=field == "proxy")
+                        yield Label(f"{caption} (e.g. {examples[field]})")
+                        yield Input(options[field], id=field, password=field == "proxy",
+                                    disabled=field == "proxy" and not options["proxy_enabled"])
                     yield Button("Save settings", id="save", variant="primary")
                     yield Label("Download-site access tokens")
                     yield Select([(SOURCES[key], key) for key in TOKEN_VARIABLES],
                                  value="hf", allow_blank=False, id="auth-source")
-                    yield Input(placeholder="Paste access token", id="auth-token", password=True)
+                    yield Input(placeholder="Access token, e.g. hf_…", id="auth-token", password=True)
                     with Horizontal(classes="task-buttons"):
                         yield Button("Save token", id="auth-set")
                         yield Button("Remove token", id="auth-remove")
@@ -187,7 +237,10 @@ class TandemTUI(App):
     def on_mount(self):
         self.query_one("#results", DataTable).add_columns("Name", "Repository", "Source", "Type")
         for page in self.tables:
-            self.query_one(f"#{page}-table", DataTable).add_columns("ID", "File", "State", "Progress")
+            table = self.query_one(f"#{page}-table", DataTable)
+            table.add_columns("ID", "File", "State", "Progress")
+            if page == "queue":
+                table.add_columns("Speed", "ETA")
         if any(row["state"] in {"queued", "running", "pausing"} for row in self.session.store.tasks(history=False)):
             start_worker(self.session.store)
         self.set_interval(1, self.update_tasks)
@@ -202,9 +255,12 @@ class TandemTUI(App):
         status = self.query_one("#search-status", Static)
         status.update("Searching…")
         try:
+            provider = self.query_one("#provider", Select).value
+            kind = self.query_one("#kind", Select)
+            if provider and kind.value and kind.value not in CAPABILITIES[provider]:
+                kind.value = ""
             result = await asyncio.to_thread(self.session.call, "search", {
-                "query": query, "source": self.query_one("#provider", Select).value,
-                "kind": self.query_one("#kind", Select).value
+                "query": query, "source": provider, "kind": kind.value
             })
             self.results = result["results"]
             table = self.query_one("#results", DataTable)
@@ -256,13 +312,39 @@ class TandemTUI(App):
         cursor = table.cursor_row
         table.clear()
         for row in rows:
-            table.add_row(str(row["id"]), Text(f"{row['repo']} / {row['path']}"),
-                          row["state"], f"{size_text(row['received'])} / {size_text(row['total'])}")
+            cells = [str(row["id"]), Text(f"{row['repo']} / {row['path']}"),
+                     row["state"], f"{size_text(row['received'])} / {size_text(row['total'])}"]
+            if page == "queue":
+                eta = row["eta"]
+                remaining = f"{eta // 60}m {eta % 60}s" if eta is not None else "—"
+                cells.extend([f"{size_text(row['speed'])}/s" if row["speed"] is not None else "—", remaining])
+            table.add_row(*cells)
         if rows:
             table.move_cursor(row=min(cursor, len(rows) - 1), animate=False)
         if page == "queue":
             active = sum(row["state"] == "running" for row in rows)
             self.query_one("#queue-status", Static).update(f"{active} downloading · {len(rows)} in queue")
+
+    def on_checkbox_changed(self, event):
+        if event.checkbox.id == "proxy-enabled":
+            self.query_one("#proxy", Input).disabled = not event.value
+
+    def history_action(self, action):
+        rows = self.tables["history"]
+        index = self.query_one("#history-table", DataTable).cursor_row
+        if not 0 <= index < len(rows):
+            return
+        path = Path(rows[index]["destination"])
+        if action == "copy-path":
+            self.copy_to_clipboard(str(path))
+            self.notify("Path copied")
+        elif not path.parent.is_dir():
+            self.notify("Download folder does not exist", severity="error")
+        elif os.name == "nt":
+            os.startfile(path.parent)
+        else:
+            command = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([command, str(path.parent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     async def on_button_pressed(self, event):
         action = event.button.id
@@ -270,6 +352,11 @@ class TandemTUI(App):
             self.run_worker(self.search(), group="search", exclusive=True)
         elif action == "direct":
             self.open_picker()
+        elif action in {"copy-path", "open-folder"}:
+            try:
+                self.history_action(action)
+            except OSError as error:
+                self.notify(str(error), severity="error")
         elif action in {"pause", "resume", "retry"}:
             page = "history" if action == "retry" else "queue"
             rows = self.tables[page]
@@ -298,6 +385,7 @@ class TandemTUI(App):
             values = {key: self.query_one(f"#{key}", Input).value for key in
                       ("destination", "workers", "proxy", "hf_mirror", "civitai_mirror", "ollama_mirror")}
             values["region"] = self.query_one("#region", Select).value
+            values["proxy_enabled"] = self.query_one("#proxy-enabled", Checkbox).value
             try:
                 await asyncio.to_thread(self.session.call, "configure", {"settings": values})
                 self.notify("Settings saved")

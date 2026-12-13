@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require("electron");
 const path = require("node:path");
+const { stat } = require("node:fs/promises");
 const { Engine } = require("./engine.cjs");
 const { queueSummary } = require("./tray.cjs");
 
@@ -129,6 +130,23 @@ if (!app.requestSingleInstanceLock()) {
       if (!isDesktopView(event)) return null;
       const result = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"] });
       return result.filePaths[0] ?? null;
+    });
+    ipcMain.handle("tandem:history", async (event, action, id) => {
+      if (!isDesktopView(event) || !["copy", "folder"].includes(action) || !Number.isSafeInteger(id) || id < 1) {
+        return { error: "无法识别下载记录。" };
+      }
+      const result = await engine.request("history_path", { id });
+      if (result.error) return result;
+      if (action === "copy") {
+        clipboard.writeText(result.value);
+        return {};
+      }
+      const folder = path.dirname(result.value);
+      if (!path.isAbsolute(folder) || !await stat(folder).then((info) => info.isDirectory(), () => false)) {
+        return { error: "下载目录不存在。" };
+      }
+      const error = await shell.openPath(folder);
+      return error ? { error } : {};
     });
     ipcMain.handle("tandem:source", (event, value) => {
       if (!isDesktopView(event)) return;

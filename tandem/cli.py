@@ -9,7 +9,7 @@ import time
 
 from . import __version__
 from .service import catalog_for, enqueue, resolve_input, size_text
-from .sources import SOURCES
+from .sources import SOURCES, glob_pattern
 from .store import Store
 from .worker import start_worker, work
 
@@ -33,7 +33,9 @@ def parser():
         command = sub.add_parser(name, help=help_text)
         command.add_argument("reference", help="Repository ID, Ollama tag or supported URL")
         command.add_argument("--revision", default="")
-        command.add_argument("--filter", default="", metavar="REGEX")
+        filters = command.add_mutually_exclusive_group()
+        filters.add_argument("--glob", default="", metavar="WILDCARD", help="Filter paths using *, ? and **")
+        filters.add_argument("--filter", default="", metavar="REGEX")
         command.add_argument("--json", action="store_true")
         choices(command)
         if name == "download":
@@ -114,7 +116,7 @@ def run(args):
         return int(bool(errors) and not results)
     if args.command in {"files", "download"}:
         ref, assets = resolve_input(catalog_for(store), args.reference, args.source, args.kind,
-                                    args.revision, args.filter)
+                                    args.revision, args.filter or glob_pattern(args.glob))
         if args.command == "files":
             if args.json:
                 print_json([asdict(asset) for asset in assets])

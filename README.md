@@ -24,8 +24,8 @@ npm --prefix desktop start
 tdm search qwen --source hf --kind model
 tdm search iris --kind dataset --json
 tdm files 'https://huggingface.co/datasets/stanfordnlp/imdb/tree/main/plain_text'
-tdm download stanfordnlp/imdb --source hf --kind dataset --filter '\.parquet$' -o ./datasets
-tdm download 'https://civitai.com/models/4201?modelVersionId=130072' --filter '\.safetensors$'
+tdm download stanfordnlp/imdb --source hf --kind dataset --glob '*.parquet' -o ./datasets
+tdm download 'https://civitai.com/models/4201?modelVersionId=130072' --glob '*.safetensors'
 tdm download ollama:tinyllama:latest -o ./ollama-models
 tdm status --follow
 tdm history
@@ -34,7 +34,9 @@ tdm resume 1
 tdm settings --set workers=6
 ```
 
-`files` 用于预览，`download --wait` 等待传输结束。空路径正则会匹配全部文件。搜索页可打开原始页面，直接下载区可粘贴名称或 URL。文件预览窗口可指定版本、路径正则和保存目录，也可手工选择文件。
+`files` 用于预览，`download --wait` 等待传输结束。搜索页可打开原始页面，直接下载区可粘贴名称或 URL。文件预览窗口支持从目录树勾选文件或整组目录，并可指定版本和保存目录。
+
+路径通配符中，`*` 匹配任意数量的字符，`?` 匹配单个字符，`**` 作为完整路径段可跨目录。不带斜杠的 `*.safetensors` 匹配各层目录中的同类文件。带斜杠的 `data/**/*.parquet` 从资源根目录匹配 `data` 及其子目录。留空显示全部文件。已有脚本可以继续使用 CLI 的 `--filter REGEX`。
 
 默认路径为 `~/Downloads/Tandem/<来源>/<类型>/<仓库>`。ComfyUI 可用 `--flat --output <ComfyUI 模型目录>` 直接保存选定文件。Ollama 总是按 `blobs/` 和 `manifests/` 布局写入输出目录。完整下载后可将 `OLLAMA_MODELS` 指向该目录。只下载选定的 blob 或 manifest 适合核对文件，完整模型还需要其所有依赖层。
 
@@ -62,9 +64,10 @@ tdm settings --set workers=6
 
 - `auto` 根据本机地区和时区选择策略。`cn` 强制优先使用已配置的镜像，`global` 使用代理配置或原站。
 - Hugging Face 默认配置公开镜像 `https://hf-mirror.com`，可在设置中覆盖。ModelScope 使用原站。Civitai 和 Ollama 的兼容镜像地址由用户配置，代理可覆盖其余外部访问。Ollama 镜像用于 Registry，目录检索使用 Ollama 官网。
-- `tdm settings --set region=cn --set proxy=http://127.0.0.1:7890`。镜像和代理都是可选配置。
+- 镜像地址可填多个 HTTPS 源站，以英文逗号分隔，例如 `https://hf-mirror.com, https://hf-mirror.example`。镜像按顺序尝试，随后回退到代理或原站。示例中的 `.example` 地址需替换为实际镜像。
+- HTTP(S) 手动代理可独立启用或停用。关掉开关会保留地址，并使用系统网络设置。例如 `tdm settings --set proxy=http://127.0.0.1:7890` 配置并启用手动代理，`tdm settings --set proxy_enabled=false` 暂停使用该地址。
 
-独立后台线程池并行下载多个文件。中断后保留 `.tdm-part`，在服务支持 Range 且资源身份可确认时续传。可用的文件长度和 SHA-256 用于校验。使用 `TDM_HOME` 可以隔离队列和设置。不同版本如果指向已占用的目录，可用不同的输出目录分别保存。
+独立后台线程池并行下载多个文件。队列显示各文件的速度和预计剩余时长，历史记录可复制保存路径或打开所在目录。中断后保留 `.tdm-part`，在服务支持 Range 且资源身份可确认时续传。可用的文件长度和 SHA-256 用于校验。使用 `TDM_HOME` 可以隔离队列和设置。不同版本如果指向已占用的目录，可用不同的输出目录分别保存。
 
 ## 开发与构建
 

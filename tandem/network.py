@@ -16,6 +16,7 @@ from .credentials import TOKEN_VARIABLES
 DEFAULTS = {
     "region": "auto",
     "proxy": "",
+    "proxy_enabled": False,
     "hf_mirror": "https://hf-mirror.com",
     "civitai_mirror": "",
     "ollama_mirror": "",
@@ -54,9 +55,17 @@ def validate_endpoint(value, proxy=False):
     parsed = urlsplit(value)
     schemes = {"http", "https"} if proxy else {"https"}
     if (parsed.scheme not in schemes or not parsed.hostname or parsed.query or parsed.fragment
+            or any(char.isspace() or char == "," for char in (parsed.hostname or ""))
             or parsed.path not in ("", "/") or (not proxy and parsed.username is not None)):
         raise ValueError("Use a complete HTTPS mirror origin or HTTP(S) proxy address.")
     _ = parsed.port
+
+
+def mirror_endpoints(value):
+    mirrors = dict.fromkeys(part.strip() for part in value.split(",") if part.strip())
+    for mirror in mirrors:
+        validate_endpoint(mirror)
+    return dict.fromkeys(mirror.rstrip("/") for mirror in mirrors)
 
 
 class SafeRedirect(HTTPRedirectHandler):
@@ -80,8 +89,10 @@ class Network:
         self.credentials = credentials
         self.domestic = options["region"] == "cn" or (options["region"] == "auto" and china_environment())
         self.default = build_opener(SafeRedirect())
-        self.proxied = (build_opener(ProxyHandler({"http": options["proxy"], "https": options["proxy"]}),
-                                     SafeRedirect()) if options["proxy"] else None)
+        proxy = options["proxy"]
+        enabled = (settings or {}).get("proxy_enabled", bool(proxy))
+        self.proxied = (build_opener(ProxyHandler({"http": proxy, "https": proxy}), SafeRedirect())
+                        if enabled and proxy else None)
 
     def routes(self, url):
         parsed = urlsplit(url)
@@ -91,11 +102,11 @@ class Network:
         if source and parsed.scheme == "https" and parsed.port in (None, 443) and parsed.username is None:
             token = (self.credentials.token(source) if self.credentials is not None
                      else os.environ.get(TOKEN_VARIABLES[source], ""))
-        mirror = self.options.get(mirror_key, "")
-        if self.domestic and mirror and not token:
-            validate_endpoint(mirror)
-            origin = urlsplit(mirror)
-            yield self.default, urlunsplit((origin.scheme, origin.netloc, parsed.path, parsed.query, "")), ""
+        if self.domestic and mirror_key and not token:
+            for mirror in mirror_endpoints(self.options[mirror_key]):
+                origin = urlsplit(mirror)
+                if origin.netloc.lower() != parsed.netloc.lower():
+                    yield self.default, urlunsplit((origin.scheme, origin.netloc, parsed.path, parsed.query, "")), ""
         if self.proxied and host not in DOMESTIC and not proxy_bypass(host):
             yield self.proxied, url, token
         yield self.default, url, token

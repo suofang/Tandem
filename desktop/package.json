@@ -24,7 +24,7 @@
     "appId": "io.tandem.downloads",
     "directories": { "output": "../build/electron" },
     "files": ["main.cjs", "engine.cjs", "preload.cjs", "tray.cjs", "ui/index.html",
-      "ui/app.js", "ui/styles.css", "assets/*"],
+      "ui/app.js", "ui/file-tree.js", "ui/styles.css", "assets/*"],
     "extraResources": [{ "from": "../build/engine", "to": ".", "filter": ["tdm", "tdm.exe"] }],
     "mac": { "category": "public.app-category.utilities", "icon": "assets/icon.png" },
     "win": { "icon": "assets/icon.png", "executableName": "Tandem" },

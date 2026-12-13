@@ -64,19 +64,28 @@ def transfer_task(store, row):
     task = row["id"]
     asset = Asset(row["path"], row["url"], row["size"], row["sha256"])
     network = Network(store.settings(), CredentialVault(store.home))
-    previous = 0.0
+    last_sample = None
 
     def active():
         return store.state(task) == "running"
 
     def record(received, total):
-        nonlocal previous
+        nonlocal last_sample
         now = time.monotonic()
-        if now - previous > 0.25 or received == total:
+        if last_sample is None:
             store.progress(task, received, total)
-            previous = now
+            last_sample = (now, received, 0)
+            return
+        previous_time, previous_bytes, previous_speed = last_sample
+        elapsed = now - previous_time
+        if elapsed >= 0.25 or received == total:
+            speed = max(received - previous_bytes, 0) / elapsed if elapsed > 0 else 0
+            speed = (speed + previous_speed) / 2 if speed and previous_speed else speed or previous_speed
+            store.progress(task, received, total, speed)
+            last_sample = (now, received, speed)
 
     for attempt in range(3):
+        last_sample = None
         try:
             download(asset, Path(row["destination"]), network, record, active)
             store.finish(task, "done")

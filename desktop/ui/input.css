@@ -242,3 +242,27 @@ dialog::backdrop { background: #1b332943; }
 .ph.ph-x::before {
   content: "\e4f6";
 }
+
+.task-actions { @apply flex flex-wrap items-center justify-end gap-1; }
+.task-actions > .button { min-height: 32px; font-size: 12px; }
+.task-info .task-metrics { font-variant-numeric: tabular-nums; }
+.setting-example { @apply block mt-1; font-size: 12px; color: var(--color-muted); overflow-wrap: anywhere; }
+.setting > span:last-child > :is(input, select) { width: 100%; }
+.setting input:disabled { opacity: .58; }
+.proxy-toggle { @apply inline-flex relative items-center gap-2 whitespace-nowrap cursor-pointer; color: var(--color-muted); }
+.proxy-toggle > input { @apply absolute opacity-0; }
+.switch-track { width: 36px; height: 21px; border-radius: 12px; background: #c8d4c9; display: inline-flex; align-items: center; padding: 3px; }
+.switch-track::after { content: ""; width: 15px; height: 15px; border-radius: 50%; background: white; transition: transform .15s; }
+.proxy-toggle input:checked + .switch-track { background: var(--color-green); }
+.proxy-toggle input:checked + .switch-track::after { transform: translateX(15px); }
+.proxy-toggle input:focus-visible + .switch-track { outline: 2px solid #3e795a; outline-offset: 3px; }
+.file-tree ul { margin-left: 18px; border-left: 1px solid var(--color-line); }
+.file-row > label { @apply flex items-center gap-2; flex: 1; min-width: 0; cursor: pointer; }
+.file-row > label .ph { color: #426151; font-size: 15px; }
+.file-row > label > input { flex-shrink: 0; }
+.file-row:not(.folder-row) { padding-left: 36px; }
+.tree-expand { @apply flex items-center justify-center shrink-0; width: 18px; height: 24px; color: #426151; }
+.tree-expand[aria-expanded=false] .ph { transform: rotate(-90deg); }
+@media (max-width: 680px) {
+  .task-actions { flex-direction: column; align-items: stretch; }
+}

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .credentials import CredentialVault, TOKEN_VARIABLES
 from .service import catalog_for, enqueue, resolve_input
-from .sources import SOURCES
+from .sources import SOURCES, glob_pattern
 from .store import Store
 from .worker import start_worker
 
@@ -39,6 +39,14 @@ class DesktopSession:
             else:
                 self.credentials.remove(source)
             return self.credentials.status(source)
+        if method == "history_path":
+            task = args["id"]
+            if type(task) is not int or task < 1:
+                raise ValueError("Choose a download record.")
+            rows = self.store.tasks(history=True, ids=[task])
+            if not rows:
+                raise ValueError("Download history record not found.")
+            return rows[0]["destination"]
         if method == "tasks":
             queue = [self.public_task(row) for row in self.store.tasks(history=False)]
             history = ([self.public_task(row) for row in self.store.tasks(history=True)]
@@ -61,7 +69,7 @@ class DesktopSession:
     @staticmethod
     def public_task(row):
         return {key: row[key] for key in ("id", "source", "repo", "path", "destination",
-                                          "received", "total", "state", "error", "updated")}
+                                          "received", "total", "state", "error", "updated", "speed", "eta")}
 
     def catalog_request(self, method, args):
         source, kind = args.get("source", ""), args.get("kind", "")
@@ -75,7 +83,7 @@ class DesktopSession:
             rows, errors = catalog.search(text, source, kind, 12)
             return {"results": [asdict(row) for row in rows], "errors": errors}
         ref, assets = resolve_input(catalog, args["reference"], source, kind,
-                                    args.get("revision", ""), args.get("pattern", ""))
+                                    args.get("revision", ""), glob_pattern(args.get("pattern", "")))
         token = uuid4().hex
         with self.lock:
             self.previews[token] = (ref, assets)
