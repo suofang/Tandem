@@ -1,6 +1,25 @@
-# Tandem
+# Tandem · AI Model & Dataset Download Manager
+
+Search and download AI models and datasets from Hugging Face, ModelScope, Civitai, Ollama, and Kaggle. Tandem offers a desktop download manager and the `tdm` TUI and CLI, with resumable downloads, parallel transfers, and mirror and proxy support for ComfyUI and local AI workflows.
 
 面向 AI 科研、学习与 ComfyUI 用户的模型和数据集下载管理器。Tandem 桌面应用与 `tdm` 命令行共用本机下载队列。
+
+## Desktop preview
+
+![Tandem download workbench in English, showing status and source filters, progress, transfer speed, and time left](docs/screenshots/download-workbench.en.png)
+
+<details>
+<summary>Resource search, file selection, and settings</summary>
+
+![English resource library with a Hugging Face model search](docs/screenshots/resource-library.en.png)
+
+![English file selection dialog with a directory tree and wildcard filter](docs/screenshots/file-selection.en.png)
+
+![English settings dialog with a language selector, download preferences, and network settings](docs/screenshots/settings.en.png)
+
+</details>
+
+界面图使用英文和演示下载任务。桌面和 TUI 共用语言设置，可在 **Settings → Language** 中切换简体中文或英语。
 
 ## 快速开始
 
@@ -88,11 +107,17 @@ npm --prefix desktop test
 - 发布前在 `pyproject.toml`、`tandem/__init__.py` 和 `desktop/package.json` 更新版本号，更新 npm 锁文件并运行测试。
 
   ```bash
-  git tag -a v0.2.3 -m 'Tandem 0.2.3'
-  git push origin v0.2.3
+  git tag -a vX.Y.Z -m 'Tandem X.Y.Z'
+  git push origin vX.Y.Z
   ```
 
 选型与开发计划见 [设计记录](docs/design.md)。
+
+## 0.2.4
+
+- 桌面工作台合并下载队列和历史，支持状态与来源筛选、逐任务速度和剩余时间。
+- 资源库和设置使用独立弹框。文件选择支持目录树和通配符，下载历史支持复制路径和打开所在目录。
+- 桌面和 TUI 支持简体中文与英语，新增多镜像配置和手动代理开关，并修复部分单来源搜索场景。
 
 ## 0.2.3
 
