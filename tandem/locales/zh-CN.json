@@ -39,7 +39,7 @@
   "region_cn": "国内镜像优先",
   "region_global": "全球",
   "settings_save": "保存设置",
-  "auth_heading": "下载站点登录",
+  "auth_heading": "站点令牌",
   "auth_token": "访问令牌",
   "auth_save": "保存令牌",
   "close": "关闭",
@@ -214,5 +214,8 @@
   "update_available": "v{version}（有新版）",
   "update_failed": "暂时无法检查更新",
   "update_retry": "重新检查",
-  "update_download": "下载安装包"
+  "update_download": "下载安装包",
+  "resource_search": "资源搜索",
+  "proxy_settings": "代理",
+  "mirror_settings": "镜像"
 }

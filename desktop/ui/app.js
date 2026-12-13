@@ -23,7 +23,7 @@ let language = document.documentElement.lang;
 let messages;
 let updateState;
 let appInfo;
-const settingsForms = ["appearance", "download", "network"].map((key) => $(key + "-settings"));
+const settingsForms = nodes.settingsDialog.querySelectorAll("form[data-panel]:not(#auth-form)");
 
 function t(key, values = {}) {
   return (messages?.[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
@@ -581,7 +581,7 @@ function showQueue(filter = "all") {
 }
 
 function syncProxySwitch() {
-  const { proxy, proxy_enabled } = $("network-settings").elements;
+  const { proxy, proxy_enabled } = $("proxy-settings").elements;
   proxy.required = proxy_enabled.checked;
   proxy.disabled = !proxy_enabled.checked;
   $("proxy-state").textContent = proxy_enabled.checked ? t("enabled") : t("disabled");
@@ -593,7 +593,7 @@ function fillSettings(form, settings) {
     if (field.type === "checkbox") field.checked = settings[field.name];
     else field.value = settings[field.name];
   }
-  if (form.id === "network-settings") syncProxySwitch();
+  if (form.id === "proxy-settings") syncProxySwitch();
 }
 
 function selectSettingsCategory(category) {
@@ -625,7 +625,7 @@ async function saveSettings(form) {
   const status = form.querySelector(".settings-status");
   const save = form.querySelector('button[type="submit"]');
   const settings = Object.fromEntries(new FormData(form));
-  if (form.id === "network-settings") settings.proxy = form.elements.proxy.value;
+  if (form.id === "proxy-settings") settings.proxy = form.elements.proxy.value;
   for (const field of form.elements) {
     if (field.name && field.type === "checkbox") settings[field.name] = field.checked;
   }
@@ -717,7 +717,7 @@ nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); vo
 for (const form of settingsForms) {
   form.addEventListener("submit", (event) => { event.preventDefault(); void saveSettings(form); });
 }
-$("network-settings").elements.proxy_enabled.addEventListener("change", syncProxySwitch);
+$("proxy-settings").elements.proxy_enabled.addEventListener("change", syncProxySwitch);
 nodes.source.addEventListener("change", () => {
   const allowed = sourceKinds[nodes.source.value] ?? ["model", "dataset"];
   if (state.kind && !allowed.includes(state.kind)) state.kind = "";

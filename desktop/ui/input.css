@@ -99,7 +99,7 @@ dialog::backdrop { background: #1b332943; }
 .dialog-body { @apply grid gap-3; padding: 15px 20px; overflow: auto; }
 .dialog-footer { border-top: 1px solid var(--color-line); flex-shrink: 0; }
 .workspace-dialog { width: min(930px, calc(100vw - 32px)); overflow: hidden; }
-.settings-dialog { width: min(800px, calc(100vw - 32px)); }
+.settings-dialog { width: min(960px, calc(100vw - 32px)); }
 .workspace-dialog-body { padding: 18px 21px 22px; overflow: auto; min-height: 0; }
 #resource-dialog { width: min(765px, calc(100vw - 28px)); overflow: hidden; }
 #direct-fields { grid-template-columns: minmax(0, 1fr) 9rem 8rem; }
@@ -369,7 +369,7 @@ dialog::backdrop { background: #1b332943; }
 
 .update-items { min-width: 186px; }
 #update-status { padding: 5px 9px; color: var(--color-muted); font-size: 12px; }
-.settings-layout { @apply grid min-h-0; grid-template-columns: 174px minmax(0, 1fr); min-height: min(438px, calc(100dvh - 120px)); }
+.settings-layout { @apply grid min-h-0; grid-template-columns: 190px minmax(0, 1fr); min-height: min(438px, calc(100dvh - 120px)); }
 .settings-nav { @apply flex flex-col gap-1; padding: 13px 10px; background: #f0f4ee; border-right: 1px solid var(--color-line); overflow: auto; }
 .settings-nav button { @apply flex items-center gap-2 text-left rounded-lg; padding: 9px 10px; color: #405849; min-height: 38px; }
 .settings-nav .ph { font-size: 17px; }
@@ -401,4 +401,10 @@ dialog::backdrop { background: #1b332943; }
 }
 .ph.ph-key::before {
   content: "\e2d6";
+}
+
+.task-menu-items { max-height: calc(100dvh - 44px); overflow-y: auto; }
+.task-menu-items hr { margin: 3px 6px; border-color: var(--color-line); }
+.ph.ph-link-simple::before {
+  content: "\e2e6";
 }

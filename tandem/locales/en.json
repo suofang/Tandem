@@ -39,7 +39,7 @@
   "region_cn": "China mirrors first",
   "region_global": "Global",
   "settings_save": "Save settings",
-  "auth_heading": "Download site access tokens",
+  "auth_heading": "Site tokens",
   "auth_token": "Access token",
   "auth_save": "Save token",
   "close": "Close",
@@ -214,5 +214,8 @@
   "update_available": "v{version} (update available)",
   "update_failed": "Could not check for updates",
   "update_retry": "Check again",
-  "update_download": "Download installer"
+  "update_download": "Download installer",
+  "resource_search": "Resource search",
+  "proxy_settings": "Proxy",
+  "mirror_settings": "Mirrors"
 }

@@ -100,7 +100,7 @@ tdm settings --set workers=6
 
 ## 设置
 
-- **访问令牌**。在 **设置 → 下载站点登录** 中配置 Hugging Face、Civitai、ModelScope 或 Kaggle 的令牌。令牌仅用于对应站点的官方 HTTPS 端点，镜像和跨域重定向请求会省略令牌。Linux 需要 GNOME Keyring 等 Secret Service 凭据服务。无桌面环境可使用 `HF_TOKEN`、`CIVITAI_TOKEN`、`MODELSCOPE_API_TOKEN` 或 `KAGGLE_API_TOKEN`，环境变量优先生效。受限资源需先在来源站点获得访问权限。
+- **访问令牌**。在 **设置 → 站点令牌** 中配置 Hugging Face、Civitai、ModelScope 或 Kaggle 的令牌。令牌仅用于对应站点的官方 HTTPS 端点，镜像和跨域重定向请求会省略令牌。Linux 需要 GNOME Keyring 等 Secret Service 凭据服务。无桌面环境可使用 `HF_TOKEN`、`CIVITAI_TOKEN`、`MODELSCOPE_API_TOKEN` 或 `KAGGLE_API_TOKEN`，环境变量优先生效。受限资源需先在来源站点获得访问权限。
 - **镜像**。地区策略 `auto` 根据本地地区和时区选择路由，`cn` 优先镜像，`global` 使用代理或原站。Hugging Face、Civitai 和 Ollama 支持用英文逗号分隔多个镜像地址，按填写顺序尝试。Hugging Face 默认使用 `https://hf-mirror.com`。Ollama 镜像用于 Registry 下载，搜索使用官网。ModelScope 使用原站。
 - **代理**。可配置 `http://127.0.0.1:7890` 等 HTTP(S) 代理。关闭开关时会保留地址，走系统网络设置。
 - **本地数据**。可用 `TDM_HOME` 隔离测试环境的队列和设置。Linux 的系统托盘图标依赖桌面环境提供托盘，例如 GNOME 的 AppIndicator 扩展。
