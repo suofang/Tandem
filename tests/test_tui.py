@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, DataTable, Input, TabbedContent
+from textual.widgets import Button, DataTable, Input, Label, Select, TabbedContent
 
 from tandem.sources import Asset, Ref, Result
 from tandem.store import Store
@@ -34,6 +34,30 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                     await self.until(lambda: not isinstance(app.screen, FilePicker))
                     self.assertEqual(app.query_one("#pages", TabbedContent).active, "queue")
                     self.assertEqual(store.tasks(history=False)[0]["path"], "README.md")
+
+    async def test_language_switch_updates_both_clients_and_persists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "state")
+            app = TandemTUI(store)
+            async with app.run_test(size=(110, 35)) as pilot:
+                self.assertEqual(str(app.query_one("#search", Button).label), "搜索")
+                query = app.query_one("#query", Input)
+                query.value = "example/model"
+                await pilot.click("#--content-tab-settings")
+                self.assertEqual(app.query_one("#pages", TabbedContent).active, "settings")
+                app.query_one("#language", Select).value = "en"
+                app.query_one("#save", Button).press()
+                await self.until(lambda: app.focused is not None and app.focused.id == "language")
+                self.assertEqual(str(app.query_one("#search", Button).label), "Search")
+                self.assertEqual(app.query_one("#query", Input).value, "example/model")
+                self.assertEqual(app.query_one("#pages", TabbedContent).active, "settings")
+                desktop = app.session.call("localization", {})
+                self.assertEqual(desktop["language"], "en")
+                self.assertEqual(desktop["messages"]["settings_save"], "Save settings")
+                self.assertEqual(Store(Path(tmp) / "state").settings()["language"], "en")
+                await pilot.press("ctrl+n")
+                self.assertIsInstance(app.screen, FilePicker)
+                self.assertEqual(str(app.screen.query_one("#picker-title", Label).render()), "Add download")
 
     async def until(self, predicate):
         for _ in range(75):

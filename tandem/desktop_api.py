@@ -11,6 +11,7 @@ from threading import Lock
 from uuid import uuid4
 
 from .credentials import CredentialVault, TOKEN_VARIABLES
+from .i18n import DEFAULT_LANGUAGE, LANGUAGES, messages
 from .service import catalog_for, enqueue, resolve_input
 from .sources import SOURCES, glob_pattern
 from .store import Store
@@ -27,6 +28,11 @@ class DesktopSession:
     def call(self, method, args):
         if method == "settings":
             return self.store.settings()
+        if method == "localization":
+            language = self.store.settings()["language"]
+            if language not in LANGUAGES:
+                language = DEFAULT_LANGUAGE
+            return {"language": language, "languages": LANGUAGES, "messages": messages(language)}
         if method == "configure":
             self.store.configure(args["settings"])
             return self.store.settings()
@@ -48,10 +54,14 @@ class DesktopSession:
                 raise ValueError("Download history record not found.")
             return rows[0]["destination"]
         if method == "tasks":
-            queue = [self.public_task(row) for row in self.store.tasks(history=False)]
-            history = ([self.public_task(row) for row in self.store.tasks(history=True)]
-                       if args.get("history") else [])
-            return {"queue": queue, "history": history}
+            rows = self.store.tasks(history=None if args.get("history") else False)
+            result = {"queue": [], "history": []}
+            for row in rows:
+                group = "history" if row["state"] in {"done", "failed"} else "queue"
+                result[group].append(self.public_task(row))
+            if args.get("language"):
+                result["language"] = self.store.settings()["language"]
+            return result
         if method in {"pause", "resume"}:
             task = args["id"]
             if type(task) is not int or task < 1:

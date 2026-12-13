@@ -9,6 +9,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from .i18n import LANGUAGES
 from .network import DEFAULTS, mirror_endpoints, validate_endpoint
 from .transfer import safe_path
 
@@ -80,6 +81,8 @@ class Store:
                 values[key] = value
             elif key == "region" and value not in {"auto", "cn", "global"}:
                 raise ValueError("Region must be auto, cn or global.")
+            elif key == "language" and (not isinstance(value, str) or value not in LANGUAGES):
+                raise ValueError("Choose a supported interface language.")
             elif key == "proxy_enabled":
                 if isinstance(value, str) and value.lower() in {"true", "false"}:
                     values[key] = value.lower() == "true"

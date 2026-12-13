@@ -14,3 +14,6 @@ tdm = "tandem.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["tandem*"]
+
+[tool.setuptools.package-data]
+tandem = ["locales/*.json"]

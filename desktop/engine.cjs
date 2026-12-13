@@ -15,15 +15,15 @@ class Engine {
       cwd: this.cwd, stdio: ["pipe", "pipe", "inherit"], windowsHide: true
     });
     this.child = child;
-    const finish = (error) => {
+    const finish = (error, errorKey) => {
       if (this.child !== child) return;
       this.child = null;
-      for (const resolve of this.pending.values()) resolve({ error: error.message });
+      for (const resolve of this.pending.values()) resolve({ error: error.message, errorKey });
       this.pending.clear();
     };
-    child.once("error", finish);
-    child.once("exit", () => finish(new Error("下载服务已退出，请重试。")));
-    child.stdin.on("error", finish);
+    child.once("error", (error) => finish(error));
+    child.once("exit", () => finish(new Error("Download service stopped. Please try again."), "engine_stopped"));
+    child.stdin.on("error", (error) => finish(error));
     createInterface({ input: child.stdout }).on("line", (line) => {
       let answer;
       try {

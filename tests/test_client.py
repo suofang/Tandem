@@ -105,3 +105,19 @@ class ClientTests(unittest.TestCase):
                         if idle:
                             break
                     time.sleep(0.1)
+
+    @unittest.skipUnless(os.environ.get("TDM_TEST_ENGINE"), "requires a compiled tdm")
+    def test_compiled_desktop_bridge_includes_each_language(self):
+        command = [os.environ["TDM_TEST_ENGINE"], "_desktop_api"]
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            for language, label in (("zh-CN", "保存设置"), ("en", "Save settings")):
+                with self.subTest(language=language):
+                    store.configure({"language": language})
+                    message = {"id": 1, "method": "localization", "params": {}}
+                    result = subprocess.run(command, check=True, capture_output=True, encoding="utf-8",
+                                            input=json.dumps(message) + "\n", env=os.environ | {"TDM_HOME": tmp},
+                                            timeout=30)
+                    localization = json.loads(result.stdout)["value"]
+                    self.assertEqual(localization["language"], language)
+                    self.assertEqual(localization["messages"]["settings_save"], label)

@@ -11,11 +11,12 @@ test("tray reports live file and overall queue progress", () => {
   assert.equal(summary.progress, 30);
   assert.equal(summary.entries[0].status, 50);
   assert.equal(summary.paused, 1);
+  assert.equal(summary.entries[0].state, "running");
 });
 
 test("unknown sizes keep the overall progress indeterminate", () => {
   const summary = queueSummary([{ state: "running", received: 1, total: null, repo: "a/b", path: "x" }]);
   assert.equal(summary.progress, null);
   assert.equal(summary.entries[0].status, null);
-  assert.equal(queueSummary([]).description, "下载队列为空");
+  assert.equal(queueSummary([]).active, 0);
 });

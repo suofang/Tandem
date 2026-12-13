@@ -4,23 +4,57 @@ const api = window.tandem;
 const $ = (id) => document.getElementById(id);
 const sourceNames = { hf: "Hugging Face", ms: "ModelScope", civitai: "Civitai", ollama: "Ollama", kaggle: "Kaggle" };
 const sourceKinds = { civitai: ["model"], ollama: ["model"], kaggle: ["dataset"] };
-const states = { queued: "等待下载", running: "下载中", pausing: "正在暂停", paused: "已暂停", done: "已完成", failed: "失败" };
-const pages = {
-  discover: ["资源库", "跨平台搜索模型与数据集。"],
-  queue: ["下载队列", "查看实时进度，暂停或恢复下载。"],
-  history: ["下载历史", "查看已完成和失败的任务。"],
-  settings: ["设置", "管理保存目录、并发与网络选项。"]
-};
+const historyStates = new Set(["done", "failed"]);
 const nodes = {
   query: $("query"), source: $("source"), results: $("results"), status: $("result-status"),
-  errors: $("search-errors"), queue: $("queue-list"), history: $("history-list"),
+  errors: $("search-errors"), tasks: $("task-rows"),
+  discoverDialog: $("discover-dialog"), settingsDialog: $("settings-dialog"),
   dialog: $("resource-dialog"), preview: $("preview-form"), settings: $("settings-form")
 };
 const state = {
-  page: "discover", kind: "", results: [], settings: {}, queue: [],
+  kind: "", results: [], settings: {}, tasks: null,
+  taskFilter: "all", taskSource: "", selectedTask: null,
   searchTicket: 0, previewTicket: 0, preview: null, selected: new Set(), expanded: new Set(), fileLimit: 200
 };
-let updateInFlight = false, queueSignature = "", toastTimer;
+let updateInFlight = false, queueSignature = "", taskMarkup = "", toastTimer;
+
+let language = document.documentElement.lang;
+let messages;
+
+function t(key, values = {}) {
+  return (messages?.[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
+}
+
+async function loadLanguage() {
+  const localization = await request("localization");
+  language = localization.language;
+  messages = localization.messages;
+  document.documentElement.lang = language;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  for (const attribute of ["aria-label", "title", "placeholder"]) {
+    document.querySelectorAll(`[data-i18n-${attribute}]`).forEach((node) => {
+      node.setAttribute(attribute, t(node.getAttribute(`data-i18n-${attribute}`)));
+    });
+  }
+  const selector = nodes.settings.elements.language;
+  selector.replaceChildren(...Object.entries(localization.languages).map(([code, label]) => new Option(label, code)));
+  selector.value = language;
+  $("task-sources").innerHTML = [["", t("all_sources")], ...Object.entries(sourceNames)].map(([key, label]) =>
+    `<button class="filter-item" type="button" data-task-source="${key}" aria-pressed="${key === state.taskSource}">${escape(label)}</button>`).join("");
+  renderTasks();
+  if (state.searched) renderSearch();
+  syncProxySwitch();
+  showCredentialStatus();
+  const connection = document.querySelector(".connection");
+  $("connection-label").textContent = t({ online: "service_online", offline: "service_offline" }[connection.dataset.state] || "service_connecting");
+  if (!state.tasks) {
+    $("task-count").textContent = t("task_count", { count: 0 });
+    $("task-transfer").querySelector("span").textContent = t("running_count", { count: 0 });
+  }
+  $("settings-status").textContent = "";
+}
 
 function escape(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) =>
@@ -48,7 +82,7 @@ function progress(received, total) {
 
 async function request(method, params = {}) {
   const reply = await api.request(method, params);
-  if (reply.error) throw new Error(reply.error);
+  if (reply.error) throw new Error(messages?.[reply.errorKey] ?? reply.error);
   return reply.value;
 }
 
@@ -56,20 +90,17 @@ function empty(symbol, title, message) {
   return `<div class="empty"><span class="empty-icon">${icon(symbol)}</span><strong>${escape(title)}</strong><p>${escape(message)}</p></div>`;
 }
 
-function setPage(page) {
-  if (!pages[page]) return;
-  state.page = page;
-  [$("page-title").textContent, $("page-description").textContent] = pages[page];
-  document.querySelectorAll("[data-page]").forEach((button) => {
-    if (button.dataset.page === page) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
-  for (const key of Object.keys(pages)) $(`${key}-page`).hidden = key !== page;
-  if (page === "settings") {
+function openWorkspace(name) {
+  if (name === "direct") return openPreview();
+  const dialog = nodes[name + "Dialog"];
+  if (!dialog || dialog.open) return;
+  dialog.showModal();
+  if (name === "discover") {
+    nodes.query.focus();
+  } else {
     void loadSettings();
     void refreshCredentials();
   }
-  if (page === "queue" || page === "history") void updateQueue();
 }
 
 function toast(message) {
@@ -84,34 +115,41 @@ async function search() {
   const query = nodes.query.value.trim();
   if (!query) return;
   const ticket = ++state.searchTicket;
-  nodes.status.textContent = "正在搜索…";
+  nodes.status.textContent = t("searching");
   nodes.errors.hidden = true;
   try {
     const { results, errors } = await request("search", { query, source: nodes.source.value, kind: state.kind });
     if (ticket !== state.searchTicket) return;
     state.results = results;
-    nodes.status.textContent = `${results.length} 条结果`;
+
     const errorsList = Object.entries(errors);
-    renderResults(Boolean(nodes.source.value && errorsList.length));
+    state.searched = { unavailable: Boolean(nodes.source.value && errorsList.length) };
+    renderSearch();
     nodes.errors.open = Boolean(nodes.source.value && errorsList.length);
     nodes.errors.hidden = !errorsList.length;
     nodes.errors.querySelector("ul").innerHTML = errorsList.map(([key, value]) =>
       `<li>${escape(sourceNames[key] || key)} · ${escape(value)}</li>`).join("");
   } catch (error) {
     if (ticket !== state.searchTicket) return;
-    nodes.status.textContent = "";
-    nodes.results.innerHTML = empty("globe-simple", "搜索失败", error.message);
+    state.searched = { error: error.message };
+    renderSearch();
   }
 }
 
-function renderResults(unavailable) {
-  if (!state.results.length) {
-    nodes.results.innerHTML = unavailable ?
-      empty("globe-simple", "该来源暂不可用", "请查看上方的错误详情。") :
-      empty("magnifying-glass", "没有匹配结果", "试试其他关键词、资源类型或来源。");
+function renderSearch() {
+  const { error, unavailable } = state.searched;
+  nodes.status.textContent = error ? "" : t("result_count", { count: state.results.length });
+  if (error) {
+    nodes.results.innerHTML = empty("globe-simple", t("search_failed"), error);
     return;
   }
-  const header = `<div class="table-head"><span>资源名称</span><span>来源</span><span class="kind-name">类型</span><span class="text-right">操作</span></div>`;
+  if (!state.results.length) {
+    nodes.results.innerHTML = unavailable ?
+      empty("globe-simple", t("source_unavailable"), t("search_error_hint")) :
+      empty("magnifying-glass", t("no_results"), t("search_other_filters"));
+    return;
+  }
+  const header = `<div class="table-head"><span>${escape(t("resource_name"))}</span><span>${escape(t("source"))}</span><span class="kind-name">${escape(t("kind"))}</span><span class="text-right">${escape(t("actions"))}</span></div>`;
   nodes.results.innerHTML = header + state.results.map((row, index) => {
     const dataset = row.kind === "dataset";
     const title = row.title === row.name ? row.name.split("/").at(-1) : row.title;
@@ -121,10 +159,10 @@ function renderResults(unavailable) {
         <div class="min-w-0"><strong title="${escape(row.title)}">${escape(title)}</strong><small title="${escape(row.name)}">${escape(row.name)}</small></div>
       </div>
       <span class="source-name">${escape(sourceNames[row.source] || row.source)}</span>
-      <span class="kind-name">${dataset ? "数据集" : "模型"}</span>
+      <span class="kind-name">${escape(t(dataset ? "dataset_single" : "model_single"))}</span>
       <div class="resource-actions">
-        <button class="button row-open button-quiet" data-preview="${index}">文件</button>
-        <button class="button icon-button" data-source-link="${index}" title="打开来源页面" aria-label="打开来源页面">${icon("arrow-up-right")}</button>
+        <button class="button row-open button-quiet" data-preview="${index}">${escape(t("files"))}</button>
+        <button class="button icon-button" data-source-link="${index}" title="${escape(t("open_source"))}" aria-label="${escape(t("open_source"))}">${icon("arrow-up-right")}</button>
       </div>
     </div>`;
   }).join("");
@@ -141,8 +179,8 @@ async function openPreview(result) {
   $("file-status").textContent = "";
   $("read-files").disabled = false;
   $("direct-fields").hidden = Boolean(result);
-  $("dialog-title").textContent = result?.title || "直接下载";
-  $("dialog-subtitle").textContent = result ? `${sourceNames[result.source]} · ${result.name}` : "粘贴仓库 ID、来源链接或 Ollama 标签。";
+  $("dialog-title").textContent = result?.title || t("direct");
+  $("dialog-subtitle").textContent = result ? `${sourceNames[result.source]} · ${result.name}` : t("reference_hint");
   form.elements.reference.value = result?.name || "";
   form.elements.source.value = result?.source || "";
   form.elements.kind.value = result?.kind || "";
@@ -160,7 +198,7 @@ async function readFiles() {
   state.preview = null;
   $("file-results").hidden = true;
   $("download").disabled = true;
-  $("file-status").textContent = "正在读取文件列表…";
+  $("file-status").textContent = t("reading_files");
   $("read-files").disabled = true;
   try {
     const value = await request("resolve", {
@@ -187,7 +225,7 @@ function updateSelection() {
   const all = $("check-all");
   all.checked = count === state.preview.files.length && count > 0;
   all.indeterminate = count > 0 && !all.checked;
-  $("file-count").textContent = `已选 ${count} / ${state.preview.files.length}`;
+  $("file-count").textContent = t("files_selected", { count, total: state.preview.files.length });
   $("download").disabled = count === 0;
   $("file-list").querySelectorAll("input[data-node]").forEach((checkbox) => {
     const node = state.fileTree.byId.get(Number(checkbox.dataset.node));
@@ -210,11 +248,11 @@ function renderFiles() {
       const expanded = state.expanded.has(node.id);
       const label = escape(node.name);
       const toggle = node.children ?
-        `<button type="button" class="tree-expand" data-expand="${node.id}" aria-expanded="${expanded}" aria-label="${expanded ? "折叠" : "展开"} ${label}">${icon("caret-down")}</button>` : "";
+        `<button type="button" class="tree-expand" data-expand="${node.id}" aria-expanded="${expanded}" aria-label="${escape(t(expanded ? "collapse" : "expand"))} ${label}">${icon("caret-down")}</button>` : "";
       html += `<li><div class="file-row ${node.children ? "folder-row" : ""}">${toggle}
         <label title="${escape(node.file?.path ?? node.name)}"><input type="checkbox" data-node="${node.id}">
         ${icon(node.children ? "folder-open" : "file")}<span>${label}</span></label>
-        <small>${node.children ? `${node.indices.length} 个文件` : bytes(node.file.size)}</small>
+        <small>${node.children ? escape(t("file_count", { count: node.indices.length })) : bytes(node.file.size)}</small>
         </div>${expanded ? `<ul>${entries(node)}</ul>` : ""}</li>`;
     }
     return html;
@@ -222,7 +260,7 @@ function renderFiles() {
   $("file-results").hidden = false;
   const tree = entries(state.fileTree.root);
   $("file-list").innerHTML = `<ul class="file-tree">${tree}</ul>` + (hasMore ?
-    '<button id="more-files" type="button" class="button button-quiet m-2">显示更多文件</button>' : "");
+    `<button id="more-files" type="button" class="button button-quiet m-2">${escape(t("more_files"))}</button>` : "");
   updateSelection();
 }
 
@@ -230,15 +268,16 @@ async function enqueue() {
   const fields = nodes.preview.elements;
   const button = $("download");
   button.disabled = true;
-  $("file-status").textContent = "正在加入队列…";
+  $("file-status").textContent = t("adding_queue");
   try {
     const { ids } = await request("enqueue", {
       preview: state.preview.id, indices: [...state.selected],
       destination: fields.destination.value.trim(), flat: fields.flat.checked
     });
     nodes.dialog.close();
-    setPage("queue");
-    toast(`已加入 ${ids.length} 个下载任务`);
+    nodes.discoverDialog.close();
+    showQueue("queue");
+    toast(t("queued_files", { count: ids.length }));
   } catch (error) {
     $("file-status").textContent = error.message;
     button.disabled = false;
@@ -247,93 +286,144 @@ async function enqueue() {
 
 function remainingTime(eta) {
   if (eta == null) return "—";
-  if (eta < 60) return `${eta} 秒`;
-  if (eta < 3600) return `${Math.floor(eta / 60)} 分 ${eta % 60} 秒`;
-  return `${Math.floor(eta / 3600)} 小时 ${Math.floor(eta / 60) % 60} 分`;
+  if (eta < 60) return t("seconds", { seconds: eta });
+  if (eta < 3600) return t("minutes_seconds", { minutes: Math.floor(eta / 60), seconds: eta % 60 });
+  return t("hours_minutes", { hours: Math.floor(eta / 3600), minutes: Math.floor(eta / 60) % 60 });
 }
 
-function renderTasks(rows, history) {
-  if (!rows.length) return empty(history ? "clock-counter-clockwise" : "tray",
-    history ? "暂无下载历史" : "队列为空",
-    history ? "完成和失败的任务会保存在这里。" : "在资源库选择文件开始下载。");
-  return rows.map((row) => {
-    const pct = progress(row.received, row.total);
-    const action = row.state === "running" || row.state === "queued" ? "pause"
-      : ["paused", "failed"].includes(row.state) ? "resume" : "";
-    const actionText = action === "pause" ? "暂停" : row.state === "failed" ? "重试" : "恢复";
-    const symbol = action === "pause" ? "pause" : row.state === "failed" ? "arrow-clockwise" : "play";
-    return `<article class="task">
-      <span class="resource-icon">${icon("file")}</span>
-      <div class="task-info"><strong title="${escape(row.path)}">${escape(row.path)}</strong>
-        <small title="${escape(row.error || row.destination)}">${escape(row.error || row.repo)}</small>
-        ${!history && pct !== null ? `<progress max="100" value="${pct}" aria-label="文件下载进度"></progress>` : ""}
-        ${history ? "" : `<small class="task-metrics">速度 ${row.speed == null ? "—" : bytes(row.speed) + "/s"} · 预计剩余 ${remainingTime(row.eta)}</small>` }
-      </div>
-      <div class="task-state" data-status="${escape(row.state)}">${escape(states[row.state] || row.state)}
-        <small>${pct === null ? bytes(row.received) : bytes(row.received) + " / " + bytes(row.total)}</small>
-      </div>
-      <div class="task-actions">
-        ${history ? `<button class="button button-quiet" type="button" data-history-action="copy" data-task="${row.id}">复制路径</button>
-          <button class="button button-quiet" type="button" data-history-action="folder" data-task="${row.id}">打开目录</button>` : ""}
-        ${action ? `<button class="button button-quiet icon-button" data-task-action="${action}" data-task="${row.id}" aria-label="${actionText}" title="${actionText}">${icon(symbol)}</button>` : ""}
-      </div>
-    </article>`;
-  }).join("");
+function taskAction(row) {
+  if (["running", "queued"].includes(row?.state)) return "pause";
+  if (["paused", "failed"].includes(row?.state)) return "resume";
+  return "";
 }
 
-function updateOverview(queue) {
-  const active = queue.filter((row) => ["running", "queued", "pausing"].includes(row.state));
-  const paused = queue.length - active.length;
-  const total = active.every((row) => row.total > 0) ? active.reduce((n, row) => n + row.total, 0) : 0;
-  const percent = progress(active.reduce((n, row) => n + row.received, 0), total);
-  $("nav-count").hidden = !queue.length;
-  $("nav-count").textContent = queue.length;
-  $("queue-count").textContent = `${queue.length} 个文件`;
-  $("overview-title").textContent = active.length ? `${active.length} 个进行中的任务` : paused ? "下载队列已暂停" : "暂无下载任务";
-  $("overview-detail").textContent = queue.length ? `${queue.filter(row => row.state === "running").length} 个下载中 · ${paused} 个暂停` : "选中资源文件后，下载进度会显示在这里。";
-  $("overview-percent").textContent = percent === null ? "" : `${percent}%`;
-  $("overview-progress").hidden = percent === null;
-  $("overview-progress").value = percent ?? 0;
+function rowButton(id, type, action, symbol, title) {
+  return `<button class="row-action" type="button" data-${type}-action="${action}" data-task="${id}"
+    aria-label="${escape(title)}" title="${escape(title)}">${icon(symbol)}</button>`;
+}
+
+function taskRow(row, dateFormat) {
+  const complete = historyStates.has(row.state);
+  const pct = progress(row.received, row.total);
+  const action = taskAction(row);
+  const actionLabel = action === "pause" ? "pause" : row.state === "failed" ? "retry" : "resume";
+  const time = Date.parse(row.updated?.replace(" ", "T") + "Z");
+  return `<tr data-row="${row.id}" class="${row.id === state.selectedTask ? "selected-task" : ""}">
+    <td><button class="task-name" type="button" data-task="${row.id}" data-select-task aria-pressed="${row.id === state.selectedTask}" title="${escape(row.path)}">
+      <span class="task-file-icon">${icon("file")}</span>
+      <span class="task-name-text"><strong>${escape(row.path)}</strong><small title="${escape(row.error || row.repo)}">${escape(row.error || row.repo)}</small></span>
+    </button></td>
+    <td><span class="task-source" data-source="${escape(row.source)}">${escape(sourceNames[row.source] || row.source)}</span></td>
+    <td>${bytes(row.total ?? row.received)}</td>
+    <td><span class="task-state" data-status="${escape(row.state)}"><span></span>${escape(t("state_" + row.state))}</span>
+      ${!complete && pct !== null ? `<div class="task-progress"><progress max="100" value="${pct}" aria-label="${escape(t("file_progress"))}"></progress><span>${pct}%</span></div>` : ""}</td>
+    <td>${remainingTime(row.eta)}</td>
+    <td>${row.speed == null ? "—" : bytes(row.speed) + "/s"}</td>
+    <td>${Number.isFinite(time) ? escape(dateFormat.format(time)) : "—"}</td>
+    <td><div class="task-actions">
+      ${complete ? rowButton(row.id, "history", "copy", "copy", t("copy_path")) + rowButton(row.id, "history", "folder", "folder-open", t("open_folder")) : ""}
+      ${action ? rowButton(row.id, "task", action, { pause: "pause", resume: "play", retry: "arrow-clockwise" }[actionLabel], t(actionLabel)) : ""}
+    </div></td>
+  </tr>`;
+}
+
+function updateSelectionActions(rows) {
+  const selected = rows.find((row) => row.id === state.selectedTask);
+  const action = taskAction(selected);
+  for (const button of document.querySelectorAll("[data-command]")) {
+    const command = button.dataset.command;
+    button.disabled = ["copy", "folder"].includes(command) ? !historyStates.has(selected?.state) : command !== action;
+    if (command === "resume") {
+      (button.querySelector("span") || button).textContent = t(selected?.state === "failed" ? "retry" : "resume");
+    }
+  }
+}
+
+function renderTasks() {
+  if (!state.tasks) return;
+  const { queue, history } = state.tasks;
+  const groups = { all: [...queue, ...history].sort((a, b) => b.id - a.id), queue,
+    done: history.filter((row) => row.state === "done"), failed: history.filter((row) => row.state === "failed") };
+  const fromSelectedSource = (row) => !state.taskSource || row.source === state.taskSource;
+  const rows = groups[state.taskFilter].filter(fromSelectedSource);
+  if (!rows.some((row) => row.id === state.selectedTask)) state.selectedTask = null;
+  for (const item of document.querySelectorAll("[data-task-filter]")) {
+    const key = item.dataset.taskFilter;
+    item.setAttribute("aria-pressed", key === state.taskFilter);
+    const count = item.querySelector("[data-count]");
+    if (count) count.textContent = groups[key].filter(fromSelectedSource).length;
+  }
+  for (const item of document.querySelectorAll("[data-task-source]")) {
+    item.setAttribute("aria-pressed", item.dataset.taskSource === state.taskSource);
+  }
+  const focus = document.activeElement?.dataset;
+  const dateFormat = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const html = rows.map((row) => taskRow(row, dateFormat)).join("");
+  if (html !== taskMarkup) {
+    taskMarkup = html;
+    nodes.tasks.innerHTML = html;
+    if (focus?.task && !nodes.dialog.open) {
+      const row = nodes.tasks.querySelector(`[data-row="${Number(focus.task)}"]`);
+      const action = focus.historyAction ? `[data-history-action="${focus.historyAction}"]` : "[data-task-action]";
+      const target = !("selectTask" in focus) && row?.querySelector(action) || row?.querySelector("[data-select-task]");
+      (target || nodes.tasks.closest(".task-scroll")).focus({ preventScroll: true });
+    }
+  }
+  $("task-heading").textContent = t("filter_" + state.taskFilter);
+  $("task-source-label").hidden = !state.taskSource;
+  $("task-source-label").textContent = sourceNames[state.taskSource] || "";
+  $("task-empty").hidden = rows.length > 0;
+  $("task-empty").innerHTML = groups.all.length
+    ? empty("funnel-simple", t("no_matching_tasks"), t("change_task_filters"))
+    : empty("tray", t("no_downloads"), t("start_download"));
+  $("task-count").textContent = t("task_count", { count: rows.length });
+  const running = queue.filter((row) => row.state === "running");
+  const speed = running.reduce((total, row) => total + (row.speed || 0), 0);
+  $("task-transfer").querySelector("span").textContent = t("running_count", { count: running.length }) + (speed ? ` · ${bytes(speed)}/s` : "");
+  updateSelectionActions(rows);
 }
 
 async function updateQueue() {
   if (updateInFlight) return;
   updateInFlight = true;
   try {
-    const page = state.page;
-    const { queue, history } = await request("tasks", { history: page === "history" });
-    state.queue = queue;
-    document.querySelector(".connection").dataset.state = "online";
-    $("connection-label").textContent = "本地下载服务";
-    const signature = JSON.stringify([page, queue, history]);
+    if (!messages) await loadLanguage();
+    const tasks = await request("tasks", { history: true });
+    const signature = JSON.stringify(tasks);
     if (signature !== queueSignature) {
       queueSignature = signature;
-      updateOverview(queue);
-      const focused = document.activeElement?.dataset;
-      const action = focused?.historyAction ? `[data-history-action="${focused.historyAction}"]` : '[data-task-action]';
-      nodes.queue.innerHTML = renderTasks(queue, false);
-      if (page === "history") nodes.history.innerHTML = renderTasks(history, true);
-      if (focused?.task && !nodes.dialog.open) document.querySelector(`#${page}-page [data-task="${Number(focused.task)}"]${action}`)?.focus({ preventScroll: true });
+      state.tasks = tasks;
+      renderTasks();
     }
+    document.querySelector(".connection").dataset.state = "online";
+    $("connection-label").textContent = t("service_online");
   } catch {
     document.querySelector(".connection").dataset.state = "offline";
-    $("connection-label").textContent = "下载服务暂不可用";
+    $("connection-label").textContent = messages ? t("service_offline") : $("connection-label").dataset.offline;
   } finally {
     updateInFlight = false;
   }
+}
+
+function showQueue(filter = "all") {
+  state.taskFilter = filter;
+  state.taskSource = "";
+  renderTasks();
+  void updateQueue();
 }
 
 function syncProxySwitch() {
   const { proxy, proxy_enabled } = nodes.settings.elements;
   proxy.disabled = !proxy_enabled.checked;
   proxy.required = proxy_enabled.checked;
-  $("proxy-state").textContent = proxy_enabled.checked ? "已启用" : "已停用";
+  $("proxy-state").textContent = proxy_enabled.checked ? t("enabled") : t("disabled");
 }
 
 async function loadSettings() {
   try {
     state.settings = await request("settings");
-    if (state.page === "settings") {
+    if (language !== state.settings.language) await loadLanguage();
+    if (nodes.settingsDialog.open) {
       for (const [key, value] of Object.entries(state.settings)) {
         const input = nodes.settings.elements[key];
         if (input?.type === "checkbox") input.checked = Boolean(value);
@@ -353,31 +443,26 @@ async function saveSettings() {
   settings.proxy_enabled = nodes.settings.elements.proxy_enabled.checked;
   try {
     state.settings = await request("configure", { settings });
-    $("settings-status").textContent = "设置已保存";
+    if (language !== state.settings.language) await loadLanguage();
+    $("settings-status").textContent = t("settings_saved");
   } catch (error) {
     $("settings-status").textContent = error.message;
   }
 }
 
-const authStatusLabels = {
-  saved: "已保存令牌", environment: "正在使用环境变量中的令牌",
-  environment_saved: "环境变量中的令牌优先使用，另有已保存令牌",
-  missing: "尚未配置令牌", unavailable: "系统凭据库不可用，也可使用环境变量"
-};
 let credentialStates = {};
 let credentialRevision = 0;
 
 function showCredentialStatus() {
   const current = credentialStates[$("auth-source").value];
-  $("auth-status").textContent = authStatusLabels[current] ?? "令牌保存在系统凭据库";
+  $("auth-status").textContent = t(current ? "auth_" + current : "auth_hint");
   $("auth-remove").disabled = !["saved", "environment_saved"].includes(current);
 }
 
 async function refreshCredentials() {
   const revision = ++credentialRevision;
   try {
-    const sourceKinds = { civitai: ["model"], ollama: ["model"], kaggle: ["dataset"] };
-const states = await request("auth_status");
+    const states = await request("auth_status");
     if (revision !== credentialRevision) return;
     credentialStates = states;
     showCredentialStatus();
@@ -415,7 +500,6 @@ $("auth-source").addEventListener("change", () => {
   showCredentialStatus();
 });
 $("auth-remove").addEventListener("click", () => void updateCredential("auth_remove"));
-showCredentialStatus();
 
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); void search(); });
 nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); void readFiles(); });
@@ -430,7 +514,17 @@ nodes.source.addEventListener("change", () => {
   });
   if (nodes.query.value.trim()) void search();
 });
-$("direct").addEventListener("click", () => void openPreview());
+nodes.tasks.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-row]");
+  if (!row) return;
+  const previous = nodes.tasks.querySelector(".selected-task");
+  previous?.classList.remove("selected-task");
+  previous?.querySelector("[data-select-task]").setAttribute("aria-pressed", "false");
+  state.selectedTask = Number(row.dataset.row);
+  row.classList.add("selected-task");
+  row.querySelector("[data-select-task]").setAttribute("aria-pressed", "true");
+  updateSelectionActions([...state.tasks.queue, ...state.tasks.history]);
+});
 $("download").addEventListener("click", () => void enqueue());
 nodes.dialog.addEventListener("close", () => { ++state.previewTicket; });
 $("check-all").addEventListener("change", (event) => {
@@ -459,12 +553,22 @@ $("file-list").addEventListener("click", (event) => {
     $("more-files")?.focus();
   }
 });
+const menus = [...document.querySelectorAll(".app-menu")];
 document.addEventListener("click", async (event) => {
+  const activeMenu = event.target.closest(".app-menu");
+  const menuAction = event.target.closest(".menu-items button");
+  for (const menu of menus) {
+    if (menu !== activeMenu || menuAction) menu.open = false;
+  }
+  if (menuAction) activeMenu.querySelector("summary").focus();
   const button = event.target.closest("button");
   if (!button) return;
   const item = button.dataset;
   try {
-    if (item.page) setPage(item.page);
+    if (item.open) {
+      await openWorkspace(item.open);
+      return;
+    }
     if ("kind" in item) {
       state.kind = item.kind;
       document.querySelectorAll("[data-kind]").forEach((filter) => filter.setAttribute("aria-pressed", filter === button));
@@ -472,18 +576,26 @@ document.addEventListener("click", async (event) => {
     }
     if ("preview" in item) await openPreview(state.results[Number(item.preview)]);
     if ("sourceLink" in item) await api.openSource(state.results[Number(item.sourceLink)].url);
-    if ("close" in item) nodes.dialog.close();
+    if ("close" in item) button.closest("dialog").close();
     if (item.folder) {
       const value = await api.folder();
       if (value) nodes[item.folder].elements.destination.value = value;
     }
-    if (item.historyAction) {
-      const result = await api.historyAction(item.historyAction, Number(item.task));
-      if (result.error) throw new Error(result.error);
-      if (item.historyAction === "copy") toast("已复制路径");
+    if ("taskFilter" in item || "taskSource" in item) {
+      if ("taskFilter" in item) state.taskFilter = item.taskFilter;
+      if ("taskSource" in item) state.taskSource = item.taskSource;
+      renderTasks();
     }
-    if (item.taskAction) {
-      await request(item.taskAction, { id: Number(item.task) });
+    const id = Number(item.task) || state.selectedTask;
+    const historyAction = item.historyAction || (["copy", "folder"].includes(item.command) ? item.command : "");
+    const control = item.taskAction || (["pause", "resume"].includes(item.command) ? item.command : "");
+    if (historyAction && id) {
+      const result = await api.historyAction(historyAction, id);
+      if (result.error) throw new Error(result.error);
+      if (historyAction === "copy") toast(t("path_copied"));
+    }
+    if (control && id) {
+      await request(control, { id });
       await updateQueue();
     }
   } catch (error) {
@@ -491,17 +603,34 @@ document.addEventListener("click", async (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !nodes.dialog.open) {
+  if (event.key === "Escape") {
+    const menu = menus.find((item) => item.open);
+    if (menu) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+      event.preventDefault();
+    }
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" &&
+      !nodes.dialog.open && !nodes.settingsDialog.open) {
     event.preventDefault();
-    setPage("discover");
+    void openWorkspace("discover");
     nodes.query.focus();
   }
 });
 if (navigator.platform.toLowerCase().includes("mac")) {
   document.querySelector(".search-box kbd").textContent = "⌘ K";
 }
-api.onQueue(() => setPage("queue"));
-syncProxySwitch();
-void loadSettings();
-void updateQueue();
-setInterval(updateQueue, 1300);
+api.onQueue(() => showQueue("queue"));
+async function initialize() {
+  try {
+    await loadLanguage();
+    await loadSettings();
+  } catch (error) {
+    toast(error.message);
+  }
+  void updateQueue();
+  setInterval(updateQueue, 1300);
+}
+
+void initialize();

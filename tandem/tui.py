@@ -1,6 +1,8 @@
 """Interactive terminal client for Tandem."""
 
 import asyncio
+from dataclasses import replace
+from functools import partial
 import os
 from pathlib import Path
 import subprocess
@@ -10,22 +12,28 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
+from textual.theme import Theme
 from textual.widgets import (Button, Checkbox, DataTable, Footer, Header, Input, Label, Select,
                              Static, TabbedContent, TabPane, Tree)
 
 from .credentials import TOKEN_VARIABLES
 from .desktop_api import DesktopSession
+from .i18n import LANGUAGES, translate
 from .service import size_text
 from .sources import CAPABILITIES, SOURCES
 from .store import Store
 from .worker import start_worker
 
-SOURCE_OPTIONS = [("All sources", ""), *[(name, key) for key, name in SOURCES.items()]]
-KIND_OPTIONS = [("All resources", ""), ("Models", "model"), ("Datasets", "dataset")]
+def source_options(t):
+    return [(t("all_sources"), ""), *[(name, key) for key, name in SOURCES.items()]]
+
+
+def kind_options(t):
+    return [(t("all_resources"), ""), (t("model"), "model"), (t("dataset"), "dataset")]
 
 
 class FilePicker(ModalScreen):
-    BINDINGS = [("escape", "dismiss", "Close")]
+    BINDINGS = [("escape", "dismiss", "")]
     CSS = """
     FilePicker { align: center middle; background: $background 75%; }
     #picker { width: 90%; height: 90%; padding: 1 2; border: round $accent; background: $surface; }
@@ -36,9 +44,10 @@ class FilePicker(ModalScreen):
     #picker-status { width: 1fr; padding: 1 0; }
     """
 
-    def __init__(self, session, result=None):
+    def __init__(self, session, t, result=None):
         super().__init__()
         self.session = session
+        self.t = t
         self.result = result or {}
         self.preview = None
         self.selected = set()
@@ -46,22 +55,22 @@ class FilePicker(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="picker"):
-            yield Label(Text(self.result.get("name", "Direct download")), id="picker-title")
-            yield Input(self.result.get("name", ""), placeholder="Repository ID, URL or Ollama tag", id="reference")
+            yield Label(Text(self.result.get("name", self.t("direct"))), id="picker-title")
+            yield Input(self.result.get("name", ""), placeholder=self.t("reference_hint"), id="reference")
             with Horizontal(id="picker-source"):
-                yield Select(SOURCE_OPTIONS, value=self.result.get("source", ""), allow_blank=False, id="picker-provider")
-                yield Select(KIND_OPTIONS, value=self.result.get("kind", ""), allow_blank=False, id="picker-kind")
+                yield Select(source_options(self.t), value=self.result.get("source", ""), allow_blank=False, id="picker-provider")
+                yield Select(kind_options(self.t), value=self.result.get("kind", ""), allow_blank=False, id="picker-kind")
             with Horizontal(id="picker-filters"):
-                yield Input(placeholder="Revision / tag", id="picker-revision")
-                yield Input(placeholder="Wildcard, e.g. *.safetensors", id="picker-pattern")
-                yield Button("Read files", id="read-files")
-            yield Label("Examples: *.safetensors · data/**/*.parquet · Enter to select")
-            yield Tree("Files", id="picker-files")
-            yield Input(self.session.store.settings()["destination"], placeholder="Save to", id="picker-destination")
-            yield Checkbox("Save directly in this directory", id="picker-flat")
+                yield Input(placeholder=self.t("revision"), id="picker-revision")
+                yield Input(placeholder=self.t("picker_wildcard"), id="picker-pattern")
+                yield Button(self.t("read_files"), id="read-files")
+            yield Label(self.t("picker_examples"))
+            yield Tree(self.t("files"), id="picker-files")
+            yield Input(self.session.store.settings()["destination"], placeholder=self.t("save_to"), id="picker-destination")
+            yield Checkbox(self.t("flat"), id="picker-flat")
             with Horizontal(id="picker-actions"):
                 yield Static("", id="picker-status", markup=False)
-                yield Button("Queue files", variant="primary", id="queue-files", disabled=True)
+                yield Button(self.t("queue_files"), variant="primary", id="queue-files", disabled=True)
 
     def on_mount(self):
         self.query_one("#picker-files", Tree).show_root = False
@@ -76,7 +85,7 @@ class FilePicker(ModalScreen):
         self.file_nodes.clear()
         self.selected.clear()
         status = self.query_one("#picker-status", Static)
-        status.update("Reading repository…")
+        status.update(self.t("reading_files"))
         read = self.query_one("#read-files", Button)
         read.disabled = True
         self.query_one("#queue-files", Button).disabled = True
@@ -118,7 +127,7 @@ class FilePicker(ModalScreen):
             count = sum(index in self.selected for index in indices)
             mark = "✓" if count == len(indices) else "–" if count else " "
             node.set_label(Text(f"[{mark}] {label}"))
-        self.query_one("#picker-status", Static).update(f"{len(self.selected)} selected")
+        self.query_one("#picker-status", Static).update(self.t("selected_count", count=len(self.selected)))
         self.query_one("#queue-files", Button).disabled = not self.selected
 
     def on_tree_node_selected(self, event):
@@ -152,8 +161,8 @@ class FilePicker(ModalScreen):
 
 class TandemTUI(App):
     TITLE = "Tandem"
-    BINDINGS = [("ctrl+q", "quit", "Quit"), ("ctrl+n", "direct", "Direct download"),
-                ("ctrl+f", "focus_search", "Search")]
+    BINDINGS = [("ctrl+q", "quit", "quit"), ("ctrl+n", "direct", "direct"),
+                ("ctrl+f", "focus_search", "search")]
     CSS = """
     Screen { layout: vertical; }
     TabbedContent, DataTable { height: 1fr; }
@@ -173,74 +182,98 @@ class TandemTUI(App):
         super().__init__()
         self.session = DesktopSession(store or Store())
         self.results = []
+        self.search_outcome = None
+        self.initial_page = "discover"
+        self.language = self.session.store.settings()["language"]
+        self.t = partial(translate, self.language)
+        self.translate_bindings()
         self.tables = {"queue": [], "history": []}
         self.task_snapshot = None
-        self.theme = "textual-light"
+        self.register_theme(Theme(
+            name="tandem", primary="#92c29f", background="#18231d",
+            surface="#26382d", panel="#34483b", dark=True,
+        ))
+        self.theme = "tandem"
+
+    def translate_bindings(self):
+        # Keep Textual's inherited bindings and translate only Tandem's shortcuts.
+        for key, action, label in type(self).BINDINGS:
+            bindings = self._bindings.key_to_bindings[key]
+            self._bindings.key_to_bindings[key] = [
+                replace(binding, description=self.t(label)) if binding.action == action else binding
+                for binding in bindings
+            ]
+        self.refresh_bindings()
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with TabbedContent(initial="discover", id="pages"):
-            with TabPane("Resources", id="discover"):
+        with TabbedContent(initial=self.initial_page, id="pages"):
+            with TabPane(self.t("discover"), id="discover"):
                 with Horizontal(id="search-bar"):
-                    yield Input(placeholder="Search models or datasets", id="query")
-                    yield Select(SOURCE_OPTIONS, value="", allow_blank=False, id="provider")
+                    yield Input(placeholder=self.t("search_query"), id="query")
+                    yield Select(source_options(self.t), value="", allow_blank=False, id="provider")
                 with Horizontal():
-                    yield Select(KIND_OPTIONS, value="", allow_blank=False, id="kind")
-                    yield Button("Search", variant="primary", id="search")
-                    yield Button("Direct download", id="direct")
-                yield Static("Search by keyword, or open a known repository.", classes="status",
+                    yield Select(kind_options(self.t), value="", allow_blank=False, id="kind")
+                    yield Button(self.t("search"), variant="primary", id="search")
+                    yield Button(self.t("direct"), id="direct")
+                yield Static(self.t("search_hint"), classes="status",
                              id="search-status", markup=False)
                 yield DataTable(id="results", cursor_type="row")
-            with TabPane("Queue", id="queue"):
+            with TabPane(self.t("tui_queue"), id="queue"):
                 yield Static("", classes="status", id="queue-status", markup=False)
                 yield DataTable(id="queue-table", cursor_type="row")
                 with Horizontal(classes="task-buttons"):
-                    yield Button("Pause selected", id="pause")
-                    yield Button("Resume selected", id="resume", variant="primary")
-            with TabPane("History", id="history"):
+                    yield Button(self.t("pause_selected"), id="pause")
+                    yield Button(self.t("resume_selected"), id="resume", variant="primary")
+            with TabPane(self.t("tui_history"), id="history"):
                 yield DataTable(id="history-table", cursor_type="row")
                 with Horizontal(classes="task-buttons"):
-                    yield Button("Retry selected", id="retry")
-                    yield Button("Copy path", id="copy-path")
-                    yield Button("Open folder", id="open-folder")
-            with TabPane("Settings", id="settings"):
+                    yield Button(self.t("retry_selected"), id="retry")
+                    yield Button(self.t("copy_path"), id="copy-path")
+                    yield Button(self.t("open_folder"), id="open-folder")
+            with TabPane(self.t("settings"), id="settings"):
                 with VerticalScroll(id="settings-fields"):
                     options = self.session.store.settings()
-                    yield Label("Default destination")
+                    yield Label(self.t("language"))
+                    yield Select([(label, code) for code, label in LANGUAGES.items()],
+                                 value=self.language, allow_blank=False, id="language")
+                    yield Label(self.t("language_example"))
+                    yield Label(self.t("settings_destination"))
                     yield Input(str(options["destination"]), placeholder="~/Downloads/Tandem", id="destination")
-                    yield Label("Parallel downloads (1–16, e.g. 4)")
+                    yield Label(self.t("example_setting", name=self.t("settings_workers"), example="4 (1–16)"))
                     yield Input(str(options["workers"]), type="integer", id="workers")
-                    yield Label("Region routing, e.g. China mirror first")
-                    yield Select([("Automatic", "auto"), ("China mirror first", "cn"), ("Global", "global")],
+                    yield Label(self.t("example_setting", name=self.t("region"), example=self.t("region_cn")))
+                    yield Select([(self.t("region_" + key), key) for key in ("auto", "cn", "global")],
                                  value=options["region"], allow_blank=False, id="region")
-                    yield Checkbox("Enable HTTP(S) proxy", value=options["proxy_enabled"], id="proxy-enabled")
+                    yield Checkbox(self.t("proxy_toggle"), value=options["proxy_enabled"], id="proxy-enabled")
                     examples = {"proxy": "http://127.0.0.1:7890", "hf_mirror": "https://hf-mirror.com, https://hf-mirror.example",
                                 "civitai_mirror": "https://civitai-mirror.example, https://civitai-backup.example",
                                 "ollama_mirror": "https://ollama-mirror.example, https://ollama-backup.example"}
-                    for field, caption in {
-                        "proxy": "HTTP(S) proxy", "hf_mirror": "Hugging Face mirror",
-                        "civitai_mirror": "Civitai mirror", "ollama_mirror": "Ollama mirror"
-                    }.items():
-                        yield Label(f"{caption} (e.g. {examples[field]})")
+                    for field, example in examples.items():
+                        yield Label(self.t("example_setting", name=self.t(field), example=example))
                         yield Input(options[field], id=field, password=field == "proxy",
                                     disabled=field == "proxy" and not options["proxy_enabled"])
-                    yield Button("Save settings", id="save", variant="primary")
-                    yield Label("Download-site access tokens")
+                    yield Button(self.t("settings_save"), id="save", variant="primary")
+                    yield Label(self.t("auth_heading"))
                     yield Select([(SOURCES[key], key) for key in TOKEN_VARIABLES],
                                  value="hf", allow_blank=False, id="auth-source")
-                    yield Input(placeholder="Access token, e.g. hf_…", id="auth-token", password=True)
+                    yield Input(placeholder=self.t("auth_token_example"), id="auth-token", password=True)
                     with Horizontal(classes="task-buttons"):
-                        yield Button("Save token", id="auth-set")
-                        yield Button("Remove token", id="auth-remove")
+                        yield Button(self.t("auth_save"), id="auth-set")
+                        yield Button(self.t("auth_remove_full"), id="auth-remove")
         yield Footer()
 
-    def on_mount(self):
-        self.query_one("#results", DataTable).add_columns("Name", "Repository", "Source", "Type")
+    def setup_tables(self):
+        self.query_one("#results", DataTable).add_columns(self.t("resource_name"), self.t("repository"), self.t("source"), self.t("kind"))
         for page in self.tables:
             table = self.query_one(f"#{page}-table", DataTable)
-            table.add_columns("ID", "File", "State", "Progress")
+            table.add_columns("ID", self.t("file_name"), self.t("status"), self.t("progress"))
             if page == "queue":
-                table.add_columns("Speed", "ETA")
+                table.add_columns(self.t("speed"), self.t("remaining"))
+        self.render_search()
+
+    def on_mount(self):
+        self.setup_tables()
         if any(row["state"] in {"queued", "running", "pausing"} for row in self.session.store.tasks(history=False)):
             start_worker(self.session.store)
         self.set_interval(1, self.update_tasks)
@@ -253,7 +286,7 @@ class TandemTUI(App):
             input_widget.focus()
             return
         status = self.query_one("#search-status", Static)
-        status.update("Searching…")
+        status.update(self.t("searching"))
         try:
             provider = self.query_one("#provider", Select).value
             kind = self.query_one("#kind", Select)
@@ -263,16 +296,53 @@ class TandemTUI(App):
                 "query": query, "source": provider, "kind": kind.value
             })
             self.results = result["results"]
-            table = self.query_one("#results", DataTable)
-            table.clear()
-            for row in self.results:
-                table.add_row(Text(row["title"]), Text(row["name"]), SOURCES[row["source"]], row["kind"])
-            errors = ", ".join(SOURCES[key] for key in result["errors"])
-            status.update(f"{len(self.results)} results" + (f"  ·  Unavailable: {errors}" if errors else ""))
+            self.search_outcome = result
+            self.render_search()
             if self.results:
-                table.focus()
+                self.query_one("#results", DataTable).focus()
         except (OSError, ValueError, KeyError) as error:
+            self.search_outcome = str(error)
             status.update(str(error))
+
+    def render_search(self):
+        table = self.query_one("#results", DataTable)
+        table.clear()
+        for row in self.results:
+            table.add_row(Text(row["title"]), Text(row["name"]), SOURCES[row["source"]],
+                          self.t(row["kind"] + "_single"))
+        if self.search_outcome is None:
+            return
+        if isinstance(self.search_outcome, str):
+            message = self.search_outcome
+        else:
+            errors = ", ".join(SOURCES[key] for key in self.search_outcome["errors"])
+            message = self.t("result_count", count=len(self.results))
+            if errors:
+                message += " · " + self.t("results_unavailable", sources=errors)
+        self.query_one("#search-status", Static).update(message)
+
+    async def apply_language(self, language):
+        if language == self.language:
+            return
+        self.workers.cancel_group(self, "search")
+        self.initial_page = "settings"
+        query = self.query_one("#query", Input).value
+        selections = {key: self.query_one(f"#{key}", Select).value for key in ("provider", "kind")}
+        self.language = language
+        self.t = partial(translate, language)
+        self.translate_bindings()
+        await self.recompose()
+        self.call_after_refresh(self.restore_language_view, query, selections)
+
+    def restore_language_view(self, query, selections):
+        self.task_snapshot = None
+        self.setup_tables()
+        self.query_one("#query", Input).value = query
+        for key, value in selections.items():
+            self.query_one(f"#{key}", Select).value = value
+        self.query_one("#pages", TabbedContent).active = self.initial_page
+        self.query_one("#language", Select).focus()
+        self.notify(self.t("settings_saved"))
 
     def on_input_submitted(self, event):
         if event.input.id == "query":
@@ -286,8 +356,8 @@ class TandemTUI(App):
         def queued(ids):
             if ids:
                 self.query_one("#pages", TabbedContent).active = "queue"
-                self.notify(f"Queued {len(ids)} file(s)")
-        self.push_screen(FilePicker(self.session, resource), queued)
+                self.notify(self.t("queued_files", count=len(ids)))
+        self.push_screen(FilePicker(self.session, self.t, resource), queued)
 
     def action_direct(self):
         self.open_picker()
@@ -313,17 +383,17 @@ class TandemTUI(App):
         table.clear()
         for row in rows:
             cells = [str(row["id"]), Text(f"{row['repo']} / {row['path']}"),
-                     row["state"], f"{size_text(row['received'])} / {size_text(row['total'])}"]
+                     self.t("state_" + row["state"]), f"{size_text(row['received'])} / {size_text(row['total'])}"]
             if page == "queue":
                 eta = row["eta"]
-                remaining = f"{eta // 60}m {eta % 60}s" if eta is not None else "—"
+                remaining = self.t("minutes_seconds", minutes=eta // 60, seconds=eta % 60) if eta is not None else "—"
                 cells.extend([f"{size_text(row['speed'])}/s" if row["speed"] is not None else "—", remaining])
             table.add_row(*cells)
         if rows:
             table.move_cursor(row=min(cursor, len(rows) - 1), animate=False)
         if page == "queue":
             active = sum(row["state"] == "running" for row in rows)
-            self.query_one("#queue-status", Static).update(f"{active} downloading · {len(rows)} in queue")
+            self.query_one("#queue-status", Static).update(self.t("running_count", count=active) + " · " + self.t("queue_count", count=len(rows)))
 
     def on_checkbox_changed(self, event):
         if event.checkbox.id == "proxy-enabled":
@@ -337,9 +407,9 @@ class TandemTUI(App):
         path = Path(rows[index]["destination"])
         if action == "copy-path":
             self.copy_to_clipboard(str(path))
-            self.notify("Path copied")
+            self.notify(self.t("path_copied"))
         elif not path.parent.is_dir():
-            self.notify("Download folder does not exist", severity="error")
+            self.notify(self.t("missing_folder"), severity="error")
         elif os.name == "nt":
             os.startfile(path.parent)
         else:
@@ -378,17 +448,21 @@ class TandemTUI(App):
                 field.value = ""
             try:
                 status = await asyncio.to_thread(self.session.call, action.replace("-", "_"), args)
-                self.notify(f"{SOURCES[source]}: {status}")
+                self.notify(SOURCES[source] + " · " + self.t("auth_" + status))
             except (OSError, ValueError) as error:
                 self.notify(str(error), severity="error")
         elif action == "save":
             values = {key: self.query_one(f"#{key}", Input).value for key in
                       ("destination", "workers", "proxy", "hf_mirror", "civitai_mirror", "ollama_mirror")}
             values["region"] = self.query_one("#region", Select).value
+            values["language"] = self.query_one("#language", Select).value
             values["proxy_enabled"] = self.query_one("#proxy-enabled", Checkbox).value
             try:
-                await asyncio.to_thread(self.session.call, "configure", {"settings": values})
-                self.notify("Settings saved")
+                saved = await asyncio.to_thread(self.session.call, "configure", {"settings": values})
+                if saved["language"] == self.language:
+                    self.notify(self.t("settings_saved"))
+                else:
+                    await self.apply_language(saved["language"])
             except (OSError, ValueError) as error:
                 self.notify(str(error), severity="error")
 

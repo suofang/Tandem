@@ -21,7 +21,7 @@ def main():
         "--lto=no", f"--jobs={min(os.cpu_count() or 1, 4)}",
         f"--output-dir={output}", f"--output-filename={executable}",
         "--include-package=tandem", "--include-package=textual.widgets",
-        "--include-package-data=textual",
+        "--include-package-data=textual", "--include-package-data=tandem",
         # Bundle the terminal dependencies as bytecode while compiling Tandem's modules.
         "--noinclude-custom-mode=textual:bytecode", "--noinclude-custom-mode=pygments:bytecode",
         "--noinclude-custom-mode=markdown_it:bytecode",

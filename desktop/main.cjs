@@ -5,13 +5,24 @@ const { Engine } = require("./engine.cjs");
 const { queueSummary } = require("./tray.cjs");
 
 const sourceHosts = new Set(["huggingface.co", "civitai.com", "modelscope.cn", "ollama.com", "www.kaggle.com"]);
-const methods = new Set(["settings", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove"]);
+const methods = new Set(["settings", "localization", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove"]);
 const assets = (...parts) => path.join(__dirname, "assets", ...parts);
 const bundled = path.join(process.resourcesPath, process.platform === "win32" ? "tdm.exe" : "tdm");
 const devCommand = process.env.TDM_PYTHON || (process.platform === "win32" ? "python" : "python3");
 const engine = app.isPackaged ? new Engine(bundled, []) : new Engine(devCommand, ["-m", "tandem"], path.dirname(__dirname));
 let win, tray, timer, currentMenu, trayBusy;
 let quitting = false;
+let localization;
+
+function t(key, values = {}) {
+  return (localization?.messages[key] ?? "Tandem").replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
+}
+
+async function loadLocalization() {
+  const result = await engine.request("localization");
+  if (result.value) localization = result.value;
+  return result;
+}
 
 function reveal(queue = false) {
   if (!win) return;
@@ -50,20 +61,26 @@ function createWindow() {
   win.loadFile(path.join(__dirname, "ui", "index.html"));
 }
 
-function trayMenu(summary) {
+function trayDescription(summary) {
+  if (!summary.active) return t(summary.paused ? "tray_paused" : "tray_empty");
+  const description = t("tray_active", { count: summary.active });
+  return summary.progress === null ? description : `${description} · ${summary.progress}%`;
+}
+
+function trayMenu(summary, description) {
   const rows = summary.entries.map((row) => ({
-    label: `${row.name.length > 63 ? row.name.slice(0, 60) + "…" : row.name}    ${row.state}${row.status === null ? "" : " · " + row.status + "%"}`,
+    label: `${row.name.length > 63 ? row.name.slice(0, 60) + "…" : row.name}    ${t("state_" + row.state)}${row.status === null ? "" : " · " + row.status + "%"}`,
     click: () => reveal(true)
   }));
-  if (summary.more) rows.push({ label: `还有 ${summary.more} 个任务`, click: () => reveal(true) });
+  if (summary.more) rows.push({ label: t("tray_more", { count: summary.more }), click: () => reveal(true) });
   return Menu.buildFromTemplate([
-    { label: "打开 Tandem", click: () => reveal() },
-    { label: "查看下载队列", click: () => reveal(true) },
+    { label: t("tray_open"), click: () => reveal() },
+    { label: t("tray_queue"), click: () => reveal(true) },
     { type: "separator" },
-    { label: summary.description, enabled: false },
+    { label: description, enabled: false },
     ...rows,
     { type: "separator" },
-    { label: "退出 Tandem", click: () => app.quit() }
+    { label: t("tray_quit"), click: () => app.quit() }
   ]);
 }
 
@@ -71,15 +88,16 @@ async function refreshTray() {
   if (!tray || trayBusy || quitting) return;
   trayBusy = true;
   try {
-    const result = await engine.request("tasks");
+    const result = await engine.request("tasks", { language: true });
+    if (!localization || result.value?.language && result.value.language !== localization.language) await loadLocalization();
     const summary = queueSummary(result.value?.queue ?? []);
-    if (result.error) summary.description = "下载状态暂不可用";
-    const key = JSON.stringify(summary);
+    const description = result.error ? t("tray_unavailable") : trayDescription(summary);
+    const key = JSON.stringify([localization?.language, description, summary]);
     if (key !== currentMenu && tray && !quitting) {
       currentMenu = key;
-      tray.setToolTip(`Tandem · ${summary.description}`);
+      tray.setToolTip(`Tandem · ${description}`);
       if (process.platform === "darwin") tray.setTitle(summary.progress === null ? "" : `${summary.progress}%`);
-      tray.setContextMenu(trayMenu(summary));
+      tray.setContextMenu(trayMenu(summary, description));
     }
   } finally {
     trayBusy = false;
@@ -97,7 +115,6 @@ function createTray() {
   }
   tray.on("click", () => reveal());
   tray.on("double-click", () => reveal());
-  tray.setContextMenu(trayMenu(queueSummary([])));
   void refreshTray();
   timer = setInterval(refreshTray, 1250);
 }
@@ -123,8 +140,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     ipcMain.handle("tandem:request", (event, method, params) => {
-      if (!isDesktopView(event) || !methods.has(method)) return { error: "不支持的请求。" };
-      return engine.request(method, params);
+      if (!isDesktopView(event) || !methods.has(method)) return { error: t("invalid_request") };
+      return method === "localization" ? loadLocalization() : engine.request(method, params);
     });
     ipcMain.handle("tandem:folder", async (event) => {
       if (!isDesktopView(event)) return null;
@@ -133,7 +150,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     ipcMain.handle("tandem:history", async (event, action, id) => {
       if (!isDesktopView(event) || !["copy", "folder"].includes(action) || !Number.isSafeInteger(id) || id < 1) {
-        return { error: "无法识别下载记录。" };
+        return { error: t("invalid_record") };
       }
       const result = await engine.request("history_path", { id });
       if (result.error) return result;
@@ -143,7 +160,7 @@ if (!app.requestSingleInstanceLock()) {
       }
       const folder = path.dirname(result.value);
       if (!path.isAbsolute(folder) || !await stat(folder).then((info) => info.isDirectory(), () => false)) {
-        return { error: "下载目录不存在。" };
+        return { error: t("missing_folder") };
       }
       const error = await shell.openPath(folder);
       return error ? { error } : {};

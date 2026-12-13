@@ -12,8 +12,10 @@ from urllib.request import (HTTPRedirectHandler, ProxyHandler, Request, build_op
 
 from . import __version__
 from .credentials import TOKEN_VARIABLES
+from .i18n import DEFAULT_LANGUAGE
 
 DEFAULTS = {
+    "language": DEFAULT_LANGUAGE,
     "region": "auto",
     "proxy": "",
     "proxy_enabled": False,

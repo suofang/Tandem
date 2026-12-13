@@ -39,3 +39,17 @@ class DesktopTests(unittest.TestCase):
             answer = json.loads(result.stdout)
             self.assertEqual(answer["id"], "first")
             self.assertEqual(answer["value"], Store(Path(tmp)).settings())
+
+    def test_language_resources_match_and_settings_reject_unknown_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            desktop = DesktopSession(store)
+            chinese = desktop.call("localization", {})
+            with self.assertRaises(ValueError):
+                store.configure({"language": "../outside"})
+            self.assertEqual(chinese["language"], "zh-CN")
+            desktop.call("configure", {"settings": {"language": "en"}})
+            english = desktop.call("localization", {})
+            self.assertEqual(chinese["messages"].keys(), english["messages"].keys())
+            self.assertEqual(english["language"], "en")
+            self.assertEqual(english["messages"]["direct"], "Add download")
