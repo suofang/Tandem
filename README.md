@@ -78,11 +78,16 @@ npm --prefix desktop test
 - 发布前在 `pyproject.toml`、`tandem/__init__.py` 和 `desktop/package.json` 更新版本号，更新 npm 锁文件并运行测试。
 
   ```bash
-  git tag -a v0.2.1 -m 'Tandem 0.2.1'
-  git push origin v0.2.1
+  git tag -a v0.2.2 -m 'Tandem 0.2.2'
+  git push origin v0.2.2
   ```
 
 选型与开发计划见 [设计记录](docs/design.md)。
+
+## 0.2.2
+
+- 修复 Windows 后台下载进程在锁竞争时的权限错误。
+- 更新 Apple Silicon 的 GitHub Actions 构建环境。
 
 ## 0.2.1
 

@@ -23,7 +23,7 @@ jobs:
             artifact: Tandem-windows-x64
             build: ./packaging/windows.ps1
             files: dist/Tandem-*-windows-*.exe
-          - os: macos-14
+          - os: macos-15
             artifact: Tandem-macos-arm64
             build: bash packaging/macos.sh
             files: dist/*.pkg

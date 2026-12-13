@@ -23,13 +23,10 @@ _children = []
 def instance_lock(path):
     with path.open("a+b") as file:
         file.seek(0)
-        if not file.read(1):
-            file.write(b"0")
-            file.flush()
-        file.seek(0)
         try:
             if os.name == "nt":
                 import msvcrt
+                # Windows can lock a byte beyond EOF. Reading it can fail while another worker owns the lock.
                 msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl

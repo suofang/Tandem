@@ -29,6 +29,19 @@ class FileFixture(BaseHTTPRequestHandler):
 
 
 class ClientTests(unittest.TestCase):
+    def test_worker_lock_reports_contention_and_can_be_reacquired(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "worker.lock"
+            for existing in (b"", b"0"):
+                lock_path.write_bytes(existing)
+                with self.subTest(existing=existing):
+                    with instance_lock(lock_path) as acquired:
+                        self.assertTrue(acquired)
+                        with instance_lock(lock_path) as contender:
+                            self.assertFalse(contender)
+                    with instance_lock(lock_path) as acquired:
+                        self.assertTrue(acquired)
+
     def test_detached_worker_writes_download_and_client_sees_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
