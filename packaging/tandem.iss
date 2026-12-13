@@ -5,6 +5,7 @@ AppVersion={#Version}
 DefaultDirName={localappdata}\Programs\Tandem
 DefaultGroupName=Tandem
 UninstallDisplayIcon={app}\Tandem.exe
+SetupIconFile=..\desktop\assets\icon.ico
 OutputDir=..\dist
 OutputBaseFilename=Tandem-{#Version}-windows-x64
 PrivilegesRequired=lowest

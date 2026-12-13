@@ -27,7 +27,7 @@
       "ui/app.js", "ui/file-tree.js", "ui/styles.css", "ui/skins.css", "assets/*"],
     "extraResources": [{ "from": "../build/engine", "to": ".", "filter": ["tdm", "tdm.exe", "build-info.json"] }],
     "mac": { "category": "public.app-category.utilities", "icon": "assets/icon.png" },
-    "win": { "icon": "assets/icon.png", "executableName": "Tandem" },
+    "win": { "icon": "assets/icon.ico", "executableName": "Tandem" },
     "linux": { "category": "Utility", "icon": "assets/icon.png", "executableName": "tandem" }
   }
 }
