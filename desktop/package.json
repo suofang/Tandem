@@ -1,7 +1,7 @@
 {
   "name": "tandem",
   "productName": "Tandem",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Model and dataset download manager",
   "author": "Tandem contributors",
   "license": "Apache-2.0",

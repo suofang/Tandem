@@ -179,6 +179,7 @@ class TaskMenu(ModalScreen):
 
 
 class DeleteTask(ModalScreen):
+    AUTO_FOCUS = "#delete-cancel"
     BINDINGS = [("escape", "dismiss", "")]
 
     def __init__(self, t):
@@ -192,9 +193,6 @@ class DeleteTask(ModalScreen):
             with Horizontal(classes="task-buttons"):
                 yield Button(self.t("cancel"), id="delete-cancel")
                 yield Button(self.t("confirm_delete"), id="delete-submit", variant="error")
-
-    def on_mount(self):
-        self.query_one("#delete-cancel", Button).focus()
 
     def on_button_pressed(self, event):
         if event.button.id == "delete-submit":
