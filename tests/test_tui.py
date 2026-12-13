@@ -31,8 +31,8 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                     await self.until(lambda: isinstance(app.screen, FilePicker))
                     await self.until(lambda: not app.screen.query_one("#queue-files", Button).disabled)
                     await pilot.click("#queue-files")
-                    await self.until(lambda: not isinstance(app.screen, FilePicker))
-                    self.assertEqual(app.query_one("#pages", TabbedContent).active, "queue")
+                    await self.until(lambda: not isinstance(app.screen, FilePicker) and
+                                     app.query_one("#pages", TabbedContent).active == "queue")
                     self.assertEqual(store.tasks(history=False)[0]["path"], "README.md")
 
     async def test_language_switch_updates_both_clients_and_persists(self):

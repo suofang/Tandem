@@ -414,20 +414,22 @@ class TandemTUI(App):
         self.query_one("#query", Input).focus()
 
     async def update_tasks(self):
-        if isinstance(self.screen, ModalScreen):
+        screen = self.screen
+        if isinstance(screen, ModalScreen):
             return
-        page = self.query_one("#pages", TabbedContent).active
+        pages = screen.query_one("#pages", TabbedContent)
+        page = pages.active
         if page not in self.tables:
             return
-        screen = self.screen
+        table = pages.query_one(f"#{page}-table", DataTable)
+        status = pages.query_one("#queue-status", Static) if page == "queue" else None
         data = await asyncio.to_thread(self.session.call, "tasks", {"history": page == "history"})
-        if self.screen is not screen:
+        if self.screen is not screen or not table.is_attached or pages.active != page:
             return
         rows = data[page]
         if (page, rows) == self.task_snapshot:
             return
         self.task_snapshot = (page, rows)
-        table = self.query_one(f"#{page}-table", DataTable)
         cursor = table.cursor_row
         previous_rows = self.tables[page]
         if 0 <= cursor < len(previous_rows):
@@ -445,9 +447,9 @@ class TandemTUI(App):
             table.add_row(*cells)
         if rows:
             table.move_cursor(row=min(cursor, len(rows) - 1), animate=False)
-        if page == "queue":
+        if status is not None:
             active = sum(row["state"] == "running" for row in rows)
-            self.query_one("#queue-status", Static).update(self.t("running_count", count=active) + " · " + self.t("queue_count", count=len(rows)))
+            status.update(self.t("running_count", count=active) + " · " + self.t("queue_count", count=len(rows)))
 
     def on_checkbox_changed(self, event):
         if event.checkbox.id == "proxy-enabled":
