@@ -16,7 +16,7 @@ from .i18n import DEFAULT_LANGUAGE
 
 DEFAULTS = {
     "language": DEFAULT_LANGUAGE,
-    "desktop_theme": "fresh",
+    "desktop_theme": "lively",
     "region": "auto",
     "proxy": "",
     "proxy_enabled": False,

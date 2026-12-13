@@ -58,8 +58,8 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             desktop = DesktopSession(Store(home))
-            self.assertEqual(desktop.call("settings_defaults", {})["desktop_theme"], "fresh")
-            self.assertEqual(desktop.call("settings", {})["desktop_theme"], "fresh")
+            self.assertEqual(desktop.call("settings_defaults", {})["desktop_theme"], "lively")
+            self.assertEqual(desktop.call("settings", {})["desktop_theme"], "lively")
             for theme in ("lively", "simple", "fresh"):
                 result = desktop.call("configure", {"settings": {"desktop_theme": theme}})
                 self.assertEqual(result["desktop_theme"], theme)

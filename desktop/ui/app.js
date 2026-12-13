@@ -587,7 +587,7 @@ function syncProxySwitch() {
   $("proxy-state").textContent = proxy_enabled.checked ? t("enabled") : t("disabled");
 }
 
-function applyTheme(theme = "fresh") {
+function applyTheme(theme = "lively") {
   document.body.dataset.theme = theme;
 }
 
