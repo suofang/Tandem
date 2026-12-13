@@ -1,5 +1,6 @@
 """Build the single-file terminal command and Electron sidecar with Nuitka."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -47,6 +48,12 @@ def main():
         cwd=root, env=env | {"TDM_TEST_ENGINE": str(built)}, check=True,
     )
     shutil.copy2(built, engine)
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, encoding="ascii",
+                                         stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = ""
+    engine.with_name("build-info.json").write_text(json.dumps({"commit": commit}), encoding="utf-8")
 
 
 if __name__ == "__main__":

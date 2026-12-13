@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .credentials import CredentialVault, TOKEN_VARIABLES
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES, messages
+from .network import DEFAULTS, Network
 from .service import catalog_for, enqueue, resolve_input
 from .sources import SOURCES, glob_pattern, task_source_page
 from .store import Store
@@ -35,6 +36,18 @@ class DesktopSession:
     def call(self, method, args):
         if method == "settings":
             return self.store.settings()
+        if method == "settings_defaults":
+            return dict(DEFAULTS)
+        if method == "latest_release":
+            response, _ = Network(self.store.settings()).open(
+                "https://api.github.com/repos/suofang/Tandem/releases/latest",
+                {"Accept": "application/vnd.github+json"},
+            )
+            with response:
+                release = json.load(response)
+            return {key: release.get(key) for key in ("tag_name", "draft", "prerelease")} | {
+                "assets": [{"browser_download_url": asset.get("browser_download_url")} for asset in release.get("assets", [])]
+            }
         if method == "localization":
             language = self.store.settings()["language"]
             if language not in LANGUAGES:

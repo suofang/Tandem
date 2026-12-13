@@ -1,11 +1,18 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require("electron");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { readFileSync } = require("node:fs");
 const { mkdir, stat } = require("node:fs/promises");
 const { Engine } = require("./engine.cjs");
 const { queueSummary } = require("./tray.cjs");
+const { projectUrl, releaseUpdate } = require("./releases.cjs");
 
-const sourceHosts = new Set(["huggingface.co", "civitai.com", "modelscope.cn", "ollama.com", "www.kaggle.com"]);
-const methods = new Set(["settings", "localization", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove", "task_batch"]);
+const sourceSites = {
+  hf: "https://huggingface.co/", ms: "https://modelscope.cn/", civitai: "https://civitai.com/",
+  ollama: "https://ollama.com/library", kaggle: "https://www.kaggle.com/",
+};
+const sourceHosts = new Set(Object.values(sourceSites).map((site) => new URL(site).hostname));
+const methods = new Set(["settings", "settings_defaults", "localization", "configure", "tasks", "pause", "resume", "search", "resolve", "enqueue", "auth_status", "auth_set", "auth_remove", "task_batch"]);
 const assets = (...parts) => path.join(__dirname, "assets", ...parts);
 const bundled = path.join(process.resourcesPath, process.platform === "win32" ? "tdm.exe" : "tdm");
 const devCommand = process.env.TDM_PYTHON || (process.platform === "win32" ? "python" : "python3");
@@ -13,6 +20,29 @@ const engine = app.isPackaged ? new Engine(bundled, []) : new Engine(devCommand,
 let win, tray, timer, currentMenu, trayBusy;
 let quitting = false;
 let localization;
+let updateCheck;
+
+function buildHash() {
+  try {
+    const hash = app.isPackaged
+      ? JSON.parse(readFileSync(path.join(process.resourcesPath, "build-info.json"), "utf8")).commit
+      : execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
+        cwd: path.dirname(__dirname), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+      }).trim();
+    return /^[a-f0-9]{7,40}$/.test(hash ?? "") ? hash.slice(0, 12) : "";
+  } catch {
+    return "";
+  }
+}
+
+async function checkUpdates() {
+  try {
+    const { value } = await engine.request("latest_release");
+    return value ? releaseUpdate(app.getVersion(), value, process.platform, process.arch) : null;
+  } catch {
+    return null;
+  }
+}
 
 function t(key, values = {}) {
   return (localization?.messages[key] ?? "Tandem").replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
@@ -197,6 +227,25 @@ if (!app.requestSingleInstanceLock()) {
       if (!isDesktopView(event)) return;
       return openSource(value);
     });
+    const info = { version: app.getVersion(), hash: buildHash(), projectUrl, downloadUrl: projectUrl + "/releases/latest" };
+    ipcMain.handle("tandem:info", (event) => isDesktopView(event) ? info : null);
+    ipcMain.handle("tandem:source-site", (event, source) => {
+      if (isDesktopView(event) && Object.hasOwn(sourceSites, source)) return openSource(sourceSites[source]);
+    });
+    ipcMain.handle("tandem:project", (event) => {
+      if (isDesktopView(event)) return shell.openExternal(projectUrl);
+    });
+    ipcMain.handle("tandem:share-copy", (event, text) => {
+      if (isDesktopView(event) && typeof text === "string" && text.length <= 1200) clipboard.writeText(text);
+    });
+    ipcMain.handle("tandem:update", async (event, action) => {
+      if (!isDesktopView(event)) return null;
+      if (action === "retry") updateCheck = checkUpdates();
+      const update = await updateCheck;
+      if (action === "open" && update?.available) await shell.openExternal(update.url);
+      return update && { available: update.available, version: update.version };
+    });
+    updateCheck = checkUpdates();
     createWindow();
     createTray();
   });

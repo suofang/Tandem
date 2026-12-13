@@ -296,7 +296,7 @@ class TandemTUI(App):
                                 "ollama_mirror": "https://ollama-mirror.example, https://ollama-backup.example"}
                     for field, example in examples.items():
                         yield Label(self.t("example_setting", name=self.t(field), example=example))
-                        yield Input(options[field], id=field, password=field == "proxy",
+                        yield Input(options[field], id=field,
                                     disabled=field == "proxy" and not options["proxy_enabled"])
                     yield Button(self.t("settings_save"), id="save", variant="primary")
                     yield Label(self.t("auth_heading"))

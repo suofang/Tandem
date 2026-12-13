@@ -9,7 +9,8 @@ const nodes = {
   query: $("query"), source: $("source"), results: $("results"), status: $("result-status"),
   errors: $("search-errors"), tasks: $("task-rows"),
   discoverDialog: $("discover-dialog"), settingsDialog: $("settings-dialog"),
-  dialog: $("resource-dialog"), preview: $("preview-form"), settings: $("settings-form")
+  shareDialog: $("share-dialog"), aboutDialog: $("about-dialog"),
+  dialog: $("resource-dialog"), preview: $("preview-form"), downloadSettings: $("download-settings")
 };
 const state = {
   kind: "", results: [], settings: {}, tasks: null,
@@ -20,6 +21,9 @@ let updateInFlight = false, queueSignature = "", taskMarkup = "", toastTimer;
 
 let language = document.documentElement.lang;
 let messages;
+let updateState;
+let appInfo;
+const settingsForms = ["appearance", "download", "network"].map((key) => $(key + "-settings"));
 
 function t(key, values = {}) {
   return (messages?.[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
@@ -33,12 +37,12 @@ async function loadLanguage() {
   document.querySelectorAll("[data-i18n]").forEach((node) => {
     node.textContent = t(node.dataset.i18n);
   });
-  for (const attribute of ["aria-label", "title", "placeholder"]) {
+  for (const attribute of ["aria-label", "title", "placeholder", "alt"]) {
     document.querySelectorAll(`[data-i18n-${attribute}]`).forEach((node) => {
       node.setAttribute(attribute, t(node.getAttribute(`data-i18n-${attribute}`)));
     });
   }
-  const selector = nodes.settings.elements.language;
+  const selector = $("appearance-settings").elements.language;
   selector.replaceChildren(...Object.entries(localization.languages).map(([code, label]) => new Option(label, code)));
   selector.value = language;
   $("task-sources").innerHTML = [["", t("all_sources")], ...Object.entries(sourceNames)].map(([key, label]) =>
@@ -53,7 +57,8 @@ async function loadLanguage() {
     $("task-count").textContent = t("task_count", { count: 0 });
     $("task-transfer").querySelector("span").textContent = t("running_count", { count: 0 });
   }
-  $("settings-status").textContent = "";
+  renderUpdate();
+  renderAppInfo();
 }
 
 function escape(value) {
@@ -90,17 +95,54 @@ function empty(symbol, title, message) {
   return `<div class="empty"><span class="empty-icon">${icon(symbol)}</span><strong>${escape(title)}</strong><p>${escape(message)}</p></div>`;
 }
 
-function openWorkspace(name) {
+async function openWorkspace(name) {
   if (name === "direct") return openPreview();
   const dialog = nodes[name + "Dialog"];
   if (!dialog || dialog.open) return;
+  if (name === "share" || name === "about") {
+    appInfo ??= await api.info();
+    renderAppInfo();
+  }
+  if (dialog.open) return;
   dialog.showModal();
   if (name === "discover") {
     nodes.query.focus();
-  } else {
-    void loadSettings();
+  } else if (name === "settings") {
+    $("auth-token").value = "";
+    void loadSettings(true);
     void refreshCredentials();
   }
+}
+
+function renderAppInfo() {
+  if (!appInfo) return;
+  $("share-text").textContent = t("share_text");
+  $("share-download-url").textContent = appInfo.downloadUrl;
+  $("about-version").textContent = appInfo.version;
+  $("about-hash").textContent = appInfo.hash || t("unavailable_value");
+  $("about-project").textContent = appInfo.projectUrl;
+  $("share-status").textContent = "";
+}
+
+function renderUpdate() {
+  const key = updateState === undefined ? "update_checking"
+    : !updateState ? "update_failed" : updateState.available ? "update_available" : "update_current";
+  $("update-status").textContent = t(key, { version: updateState?.version });
+  $("update-open").hidden = !updateState?.available;
+  $("update-retry").hidden = updateState !== null;
+}
+
+async function refreshUpdate(action) {
+  if (action === "retry") {
+    updateState = undefined;
+    renderUpdate();
+  }
+  try {
+    updateState = await api.update(action);
+  } catch {
+    updateState = null;
+  }
+  renderUpdate();
 }
 
 function toast(message) {
@@ -539,40 +581,74 @@ function showQueue(filter = "all") {
 }
 
 function syncProxySwitch() {
-  const { proxy, proxy_enabled } = nodes.settings.elements;
-  proxy.disabled = !proxy_enabled.checked;
+  const { proxy, proxy_enabled } = $("network-settings").elements;
   proxy.required = proxy_enabled.checked;
+  proxy.disabled = !proxy_enabled.checked;
   $("proxy-state").textContent = proxy_enabled.checked ? t("enabled") : t("disabled");
 }
 
-async function loadSettings() {
-  try {
-    state.settings = await request("settings");
-    if (language !== state.settings.language) await loadLanguage();
-    if (nodes.settingsDialog.open) {
-      for (const [key, value] of Object.entries(state.settings)) {
-        const input = nodes.settings.elements[key];
-        if (input?.type === "checkbox") input.checked = Boolean(value);
-        else if (input) input.value = value;
-      }
-      syncProxySwitch();
-    }
-  } catch (error) {
-    $("settings-status").textContent = error.message;
+function fillSettings(form, settings) {
+  for (const field of form.elements) {
+    if (!Object.hasOwn(settings, field.name)) continue;
+    if (field.type === "checkbox") field.checked = settings[field.name];
+    else field.value = settings[field.name];
+  }
+  if (form.id === "network-settings") syncProxySwitch();
+}
+
+function selectSettingsCategory(category) {
+  for (const button of nodes.settingsDialog.querySelectorAll("[data-category]")) {
+    button.setAttribute("aria-pressed", button.dataset.category === category);
+  }
+  for (const panel of nodes.settingsDialog.querySelectorAll("[data-panel]")) {
+    panel.hidden = panel.dataset.panel !== category;
   }
 }
 
-async function saveSettings() {
-  const settings = Object.fromEntries(new FormData(nodes.settings));
-  settings.workers = Number(settings.workers);
-  settings.proxy = nodes.settings.elements.proxy.value;
-  settings.proxy_enabled = nodes.settings.elements.proxy_enabled.checked;
+async function loadSettings(opened = false) {
+  try {
+    state.settings = await request("settings");
+    if (language !== state.settings.language) await loadLanguage();
+    if (opened && nodes.settingsDialog.open) {
+      for (const form of settingsForms) {
+        fillSettings(form, state.settings);
+        form.querySelector(".settings-status").textContent = "";
+      }
+    }
+  } catch (error) {
+    const status = nodes.settingsDialog.querySelector("[data-panel]:not([hidden]) [role=status]");
+    status.textContent = error.message;
+  }
+}
+
+async function saveSettings(form) {
+  const status = form.querySelector(".settings-status");
+  const save = form.querySelector('button[type="submit"]');
+  const settings = Object.fromEntries(new FormData(form));
+  if (form.id === "network-settings") settings.proxy = form.elements.proxy.value;
+  for (const field of form.elements) {
+    if (field.name && field.type === "checkbox") settings[field.name] = field.checked;
+  }
+  save.disabled = true;
   try {
     state.settings = await request("configure", { settings });
     if (language !== state.settings.language) await loadLanguage();
-    $("settings-status").textContent = t("settings_saved");
+    fillSettings(form, state.settings);
+    status.textContent = t("settings_saved");
   } catch (error) {
-    $("settings-status").textContent = error.message;
+    status.textContent = error.message;
+  } finally {
+    save.disabled = false;
+  }
+}
+
+async function resetSettings(form) {
+  const status = form.querySelector(".settings-status");
+  try {
+    fillSettings(form, await request("settings_defaults"));
+    status.textContent = t("settings_reset_pending");
+  } catch (error) {
+    status.textContent = error.message;
   }
 }
 
@@ -582,7 +658,7 @@ let credentialRevision = 0;
 function showCredentialStatus() {
   const current = credentialStates[$("auth-source").value];
   $("auth-status").textContent = t(current ? "auth_" + current : "auth_hint");
-  $("auth-remove").disabled = !["saved", "environment_saved"].includes(current);
+  $("auth-remove").disabled = !["saved", "environment_saved"].includes(current) && !$("auth-token").value;
 }
 
 async function refreshCredentials() {
@@ -610,6 +686,7 @@ async function updateCredential(method) {
   save.disabled = true;
   try {
     credentialStates[source] = await request(method, args);
+    if (method === "auth_remove") tokenInput.value = "";
     showCredentialStatus();
   } catch (error) {
     showCredentialStatus();
@@ -625,12 +702,22 @@ $("auth-source").addEventListener("change", () => {
   $("auth-token").value = "";
   showCredentialStatus();
 });
-$("auth-remove").addEventListener("click", () => void updateCredential("auth_remove"));
+$("auth-token").addEventListener("input", showCredentialStatus);
+$("auth-remove").addEventListener("click", () => {
+  if (["saved", "environment_saved"].includes(credentialStates[$("auth-source").value])) {
+    void updateCredential("auth_remove");
+  } else {
+    $("auth-token").value = "";
+    showCredentialStatus();
+  }
+});
 
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); void search(); });
 nodes.preview.addEventListener("submit", (event) => { event.preventDefault(); void readFiles(); });
-nodes.settings.addEventListener("submit", (event) => { event.preventDefault(); void saveSettings(); });
-nodes.settings.elements.proxy_enabled.addEventListener("change", syncProxySwitch);
+for (const form of settingsForms) {
+  form.addEventListener("submit", (event) => { event.preventDefault(); void saveSettings(form); });
+}
+$("network-settings").elements.proxy_enabled.addEventListener("change", syncProxySwitch);
 nodes.source.addEventListener("change", () => {
   const allowed = sourceKinds[nodes.source.value] ?? ["model", "dataset"];
   if (state.kind && !allowed.includes(state.kind)) state.kind = "";
@@ -691,7 +778,7 @@ const menus = [...document.querySelectorAll(".app-menu")];
 document.addEventListener("click", async (event) => {
   closeTaskMenu(taskContext.contains(event.target));
   const activeMenu = event.target.closest(".app-menu");
-  const menuAction = event.target.closest(".menu-items button");
+  const menuAction = event.target.closest(".menu-items button:not([data-update=retry])");
   for (const menu of menus) {
     if (menu !== activeMenu || menuAction) menu.open = false;
   }
@@ -703,6 +790,16 @@ document.addEventListener("click", async (event) => {
     if (item.open) {
       await openWorkspace(item.open);
       return;
+    }
+    if (item.category) selectSettingsCategory(item.category);
+    if ("settingsReset" in item) await resetSettings(button.form);
+    if (item.site) await api.sourceSite(item.site);
+    if (item.update === "retry") await refreshUpdate("retry");
+    if (item.update === "open") await api.update("open");
+    if ("project" in item) await api.openProject();
+    if ("shareCopy" in item) {
+      await api.copyShare(t("share_text") + "\n" + appInfo.downloadUrl);
+      $("share-status").textContent = t("share_copied");
     }
     if ("kind" in item) {
       state.kind = item.kind;
@@ -741,7 +838,7 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" &&
-      !nodes.dialog.open && !nodes.settingsDialog.open && !deleteDialog.open) {
+      !document.querySelector("dialog[open]:not(#discover-dialog)")) {
     event.preventDefault();
     void openWorkspace("discover");
     nodes.query.focus();
@@ -752,6 +849,7 @@ if (navigator.platform.toLowerCase().includes("mac")) {
 }
 api.onQueue(() => showQueue("queue"));
 async function initialize() {
+  void refreshUpdate();
   try {
     await loadLanguage();
     await loadSettings();

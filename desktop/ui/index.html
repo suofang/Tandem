@@ -12,10 +12,6 @@
 <body class="min-h-screen bg-paper text-ink">
   <div class="app-layout">
     <header class="app-header">
-      <div class="brand">
-        <img src="../assets/icon.png" width="30" height="30" alt="">
-        <span>Tandem</span>
-      </div>
       <nav class="menu-bar" aria-label="菜单栏" data-i18n-aria-label="menu_bar">
         <details class="app-menu">
           <summary><span data-i18n="menu_tasks">任务</span><i class="ph ph-caret-down" aria-hidden="true"></i></summary>
@@ -35,19 +31,34 @@
             <button type="button" data-task-filter="failed" data-i18n="filter_failed">失败</button>
           </div>
         </details>
+        <button class="menu-link" type="button" data-open="discover" data-i18n="discover">资源库</button>
+        <button class="menu-link" type="button" data-open="settings" data-i18n="settings">设置</button>
         <details class="app-menu">
-          <summary><span data-i18n="menu_tools">工具</span><i class="ph ph-caret-down" aria-hidden="true"></i></summary>
+          <summary><span data-i18n="source">来源</span><i class="ph ph-caret-down" aria-hidden="true"></i></summary>
           <div class="menu-items">
-            <button type="button" data-open="discover" data-i18n="discover">资源库</button>
-            <button type="button" data-open="settings" data-i18n="settings">设置</button>
+            <button type="button" data-site="hf">Hugging Face</button>
+            <button type="button" data-site="ms">ModelScope</button>
+            <button type="button" data-site="civitai">Civitai</button>
+            <button type="button" data-site="ollama">Ollama</button>
+            <button type="button" data-site="kaggle">Kaggle</button>
           </div>
         </details>
+        <button class="menu-link" type="button" data-open="share" data-i18n="share">分享</button>
+        <details class="app-menu">
+          <summary><span data-i18n="upgrade">升级</span><i class="ph ph-caret-down" aria-hidden="true"></i></summary>
+          <div class="menu-items update-items">
+            <p id="update-status" role="status" data-i18n="update_checking">正在检查版本…</p>
+            <button type="button" id="update-open" data-update="open" hidden data-i18n="update_download">下载安装包</button>
+            <button type="button" id="update-retry" data-update="retry" hidden data-i18n="update_retry">重新检查</button>
+          </div>
+        </details>
+        <button class="menu-link" type="button" data-open="about" data-i18n="about">关于</button>
       </nav>
     </header>
 
     <main id="queue-page" class="download-workspace" aria-labelledby="task-heading">
       <div class="command-bar" role="group" aria-label="下载操作" data-i18n-aria-label="download_actions">
-        <button id="direct" data-open="direct" class="button button-primary" type="button"><i aria-hidden="true" class="ph ph-plus"></i><span data-i18n="direct">直接下载</span></button>
+        <button id="direct" data-open="direct" class="button command-button toolbar-primary" type="button"><i aria-hidden="true" class="ph ph-plus"></i><span data-i18n="direct">直接下载</span></button>
         <button class="button command-button" type="button" data-open="discover"><i aria-hidden="true" class="ph ph-compass"></i><span data-i18n="discover">资源库</span></button>
         <div class="command-set">
           <button class="button command-button" type="button" data-command="resume" disabled><i aria-hidden="true" class="ph ph-play"></i><span data-i18n="resume">恢复</span></button>
@@ -155,34 +166,51 @@
           <div><h2 id="settings-title" data-i18n="settings">设置</h2><p data-i18n="settings_description">管理保存目录、并发与网络选项。</p></div>
           <button class="button icon-button" type="button" data-close aria-label="关闭" data-i18n-aria-label="close"><i aria-hidden="true" class="ph ph-x"></i></button>
         </header>
-        <section class="workspace-dialog-body" aria-labelledby="settings-title">
-        <form id="settings-form">
-          <div class="surface settings-group">
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="设置分类" data-i18n-aria-label="settings_categories">
+            <button id="category-appearance" type="button" data-category="appearance" aria-controls="appearance-settings" aria-pressed="true"><i aria-hidden="true" class="ph ph-sliders-horizontal"></i><span data-i18n="appearance">界面</span></button>
+            <button id="category-download" type="button" data-category="download" aria-controls="download-settings" aria-pressed="false"><i aria-hidden="true" class="ph ph-hard-drives"></i><span data-i18n="download_settings">下载设置</span></button>
+            <button id="category-network" type="button" data-category="network" aria-controls="network-settings" aria-pressed="false"><i aria-hidden="true" class="ph ph-globe-simple"></i><span data-i18n="network">网络与镜像</span></button>
+            <button id="category-auth" type="button" data-category="auth" aria-controls="auth-form" aria-pressed="false"><i aria-hidden="true" class="ph ph-key"></i><span data-i18n="auth_heading">下载站点登录</span></button>
+          </nav>
+          <section class="settings-content">
+          <form id="appearance-settings" class="settings-category" data-panel="appearance" aria-labelledby="category-appearance">
             <h2><span data-i18n="appearance">界面</span></h2>
             <label class="setting"><span><span data-i18n="language">界面语言</span></span><span><select name="language" aria-label="界面语言" data-i18n-aria-label="language"></select><small class="setting-example"><span data-i18n="language_example">此设置由桌面界面和终端界面共用。</span></small></span></label>
-          </div>
-          <div class="surface settings-group">
+            <footer class="settings-footer">
+              <span class="settings-status" role="status"></span>
+              <div class="field-group"><button type="button" class="button button-quiet" data-settings-reset data-i18n="settings_reset">重置</button><button type="submit" class="button button-primary" data-i18n="settings_save">保存设置</button></div>
+            </footer>
+          </form>
+          <form id="download-settings" class="settings-category" data-panel="download" aria-labelledby="category-download" hidden>
             <h2><i aria-hidden="true" class="ph ph-hard-drives"></i><span data-i18n="download_settings">下载设置</span></h2>
             <div class="setting"><label for="settings-destination"><span data-i18n="settings_destination">默认保存目录</span></label><div>
-              <div class="field-group"><input id="settings-destination" name="destination" required><button type="button" class="button button-quiet" data-folder="settings"><i aria-hidden="true" class="ph ph-folder-open"></i><span data-i18n="choose">选择</span></button></div>
+              <div class="field-group"><input id="settings-destination" name="destination" required><button type="button" class="button button-quiet" data-folder="downloadSettings"><i aria-hidden="true" class="ph ph-folder-open"></i><span data-i18n="choose">选择</span></button></div>
               <small class="setting-example"><span data-i18n="example">示例：</span><code>~/Downloads/Tandem</code></small>
             </div></div>
             <label class="setting"><span><span data-i18n="settings_workers">并行下载数</span></span><span><input name="workers" aria-label="并行下载数" data-i18n-aria-label="settings_workers" type="number" min="1" max="16" required><small class="setting-example"><span data-i18n="workers_example">示例：同时下载 4 个文件（范围 1–16）</span></small></span></label>
-          </div>
-          <div class="surface settings-group">
+            <footer class="settings-footer">
+              <span class="settings-status" role="status"></span>
+              <div class="field-group"><button type="button" class="button button-quiet" data-settings-reset data-i18n="settings_reset">重置</button><button type="submit" class="button button-primary" data-i18n="settings_save">保存设置</button></div>
+            </footer>
+          </form>
+          <form id="network-settings" class="settings-category" data-panel="network" aria-labelledby="category-network" hidden>
             <h2><i aria-hidden="true" class="ph ph-globe-simple"></i><span data-i18n="network">网络与镜像</span></h2>
             <label class="setting"><span><span data-i18n="region">地区策略</span></span><span><select name="region" aria-label="地区策略" data-i18n-aria-label="region"><option value="auto" data-i18n="region_auto">自动判断</option><option value="cn" data-i18n="region_cn">国内镜像优先</option><option value="global" data-i18n="region_global">全球</option></select><small class="setting-example"><span data-i18n="region_example">示例：选择「国内镜像优先」以优先使用已填好的镜像。</span></small></span></label>
             <div class="setting"><label for="proxy-url"><span data-i18n="proxy">HTTP(S) 代理</span></label><div>
-              <div class="field-group"><input id="proxy-url" name="proxy" type="password" placeholder="http://127.0.0.1:7890"><label class="proxy-toggle"><input type="checkbox" name="proxy_enabled" role="switch" aria-label="启用 HTTP(S) 代理" data-i18n-aria-label="proxy_toggle"><span class="switch-track" aria-hidden="true"></span><span id="proxy-state">已停用</span></label></div>
+              <div class="field-group"><input id="proxy-url" name="proxy" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:7890"><label class="proxy-toggle"><input type="checkbox" name="proxy_enabled" role="switch" aria-label="启用 HTTP(S) 代理" data-i18n-aria-label="proxy_toggle"><span class="switch-track" aria-hidden="true"></span><span id="proxy-state">已停用</span></label></div>
               <small class="setting-example"><span data-i18n="example">示例：</span><code>http://127.0.0.1:7890</code><span data-i18n="proxy_example_end">。停用会保留地址，改用系统网络设置。</span></small>
             </div></div>
             <label class="setting"><span><span data-i18n="hf_mirror">Hugging Face 镜像</span></span><span><input name="hf_mirror" aria-label="Hugging Face 镜像" data-i18n-aria-label="hf_mirror" placeholder="英文逗号分隔" data-i18n-placeholder="comma_separated"><small class="setting-example"><span data-i18n="format_example">格式示例：</span><code>https://hf-mirror.com, https://hf-mirror.example</code></small></span></label>
             <label class="setting"><span><span data-i18n="civitai_mirror">Civitai 镜像</span></span><span><input name="civitai_mirror" aria-label="Civitai 镜像" data-i18n-aria-label="civitai_mirror" placeholder="英文逗号分隔" data-i18n-placeholder="comma_separated"><small class="setting-example"><span data-i18n="format_example">格式示例：</span><code>https://civitai-mirror.example, https://civitai-backup.example</code></small></span></label>
             <label class="setting"><span><span data-i18n="ollama_mirror">Ollama 镜像</span></span><span><input name="ollama_mirror" aria-label="Ollama 镜像" data-i18n-aria-label="ollama_mirror" placeholder="英文逗号分隔" data-i18n-placeholder="comma_separated"><small class="setting-example"><span data-i18n="format_example">格式示例：</span><code>https://ollama-mirror.example, https://ollama-backup.example</code></small></span></label>
             <p class="setting-example"><span data-i18n="mirror_order">镜像用英文逗号分隔，按填写顺序尝试。</span></p>
-          </div>
-        </form>
-        <form id="auth-form" class="surface settings-group">
+            <footer class="settings-footer">
+              <span class="settings-status" role="status"></span>
+              <div class="field-group"><button type="button" class="button button-quiet" data-settings-reset data-i18n="settings_reset">重置</button><button type="submit" class="button button-primary" data-i18n="settings_save">保存设置</button></div>
+            </footer>
+          </form>
+        <form id="auth-form" class="settings-category" data-panel="auth" aria-labelledby="category-auth" hidden>
           <h2><span data-i18n="auth_heading">下载站点登录</span></h2>
           <label class="setting"><span><span data-i18n="auth_source">来源站点</span></span><span><select id="auth-source" aria-label="来源站点" data-i18n-aria-label="auth_source">
             <option value="hf">Hugging Face</option><option value="civitai">Civitai</option>
@@ -190,11 +218,11 @@
           </select><small class="setting-example"><span data-i18n="auth_source_example">示例：为 Hugging Face 配置该站点生成的令牌。</span></small></span></label>
           <label class="setting"><span><span data-i18n="auth_token">访问令牌</span></span><span><input id="auth-token" type="password" autocomplete="off" required aria-label="访问令牌" data-i18n-aria-label="auth_token" placeholder="粘贴站点生成的令牌" data-i18n-placeholder="paste_token"><small class="setting-example"><span data-i18n="format_example">格式示例：</span><code>hf_…</code><span data-i18n="auth_token_example_end">。不同站点的令牌格式可能不同。</span></small></span></label>
           <div class="settings-footer"><span id="auth-status" role="status"><span data-i18n="auth_hint">令牌保存在系统凭据库</span></span>
-            <div class="field-group"><button id="auth-remove" type="button" class="button button-quiet"><span data-i18n="auth_remove">移除</span></button><button type="submit" class="button button-primary"><span data-i18n="auth_save">保存令牌</span></button></div>
+            <div class="field-group"><button id="auth-remove" type="button" class="button button-quiet"><span data-i18n="auth_reset">重置令牌</span></button><button type="submit" class="button button-primary"><span data-i18n="auth_save">保存令牌</span></button></div>
           </div>
         </form>
-        </section>
-        <footer class="dialog-footer"><span id="settings-status" role="status"></span><button form="settings-form" type="submit" class="button button-primary" data-i18n="settings_save">保存设置</button></footer>
+          </section>
+        </div>
       </div>
     </dialog>
   </div>
@@ -210,6 +238,43 @@
       </div>
       <footer class="dialog-footer"><button class="button button-quiet" type="button" data-close autofocus data-i18n="cancel">取消</button><button class="button button-danger" type="submit" data-i18n="confirm_delete">确认删除</button></footer>
     </form>
+  </dialog>
+
+  <dialog id="share-dialog" class="info-dialog" aria-labelledby="share-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <h2 id="share-title" data-i18n="share">分享</h2>
+        <button class="button icon-button" type="button" data-close aria-label="关闭" data-i18n-aria-label="close"><i aria-hidden="true" class="ph ph-x"></i></button>
+      </header>
+      <div class="dialog-body share-body">
+        <div>
+          <p id="share-text"></p>
+          <code id="share-download-url"></code>
+        </div>
+        <figure><img src="../assets/project-qr.png" width="150" height="150" alt="" data-i18n-alt="project_qr"><figcaption data-i18n="project_qr_caption">扫码访问 GitHub 项目</figcaption></figure>
+      </div>
+      <footer class="dialog-footer"><span id="share-status" role="status"></span><button class="button button-primary" type="button" data-share-copy data-i18n="copy">复制</button></footer>
+    </div>
+  </dialog>
+  <dialog id="about-dialog" class="info-dialog" aria-labelledby="about-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <h2 id="about-title" data-i18n="about">关于</h2>
+        <button class="button icon-button" type="button" data-close aria-label="关闭" data-i18n-aria-label="close"><i aria-hidden="true" class="ph ph-x"></i></button>
+      </header>
+      <div class="dialog-body about-body">
+        <div>
+          <div class="about-brand"><img src="../assets/icon.png" width="48" height="48" alt=""><strong>Tandem</strong></div>
+          <dl>
+            <div><dt data-i18n="app_version">版本</dt><dd id="about-version"></dd></div>
+            <div><dt data-i18n="commit_hash">构建提交</dt><dd><code id="about-hash"></code></dd></div>
+            <div><dt data-i18n="license">许可证</dt><dd>Apache-2.0</dd></div>
+          </dl>
+          <button id="about-project" class="project-link" type="button" data-project></button>
+        </div>
+        <figure><img src="../assets/project-qr.png" width="150" height="150" alt="" data-i18n-alt="project_qr"><figcaption data-i18n="project_qr_caption">扫码访问 GitHub 项目</figcaption></figure>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="resource-dialog" aria-labelledby="dialog-title">
