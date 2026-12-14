@@ -18,13 +18,15 @@ ChangesEnvironment=yes
 [Files]
 Source: "..\build\electron\win-unpacked\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\engine\tdm.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Give upgraded shortcuts a new icon location so Explorer can distinguish it from the cached executable icon.
+Source: "..\desktop\assets\icon.ico"; DestDir: "{app}"; DestName: "tandem-g1.ico"; Flags: ignoreversion
 
 [Tasks]
 Name: cli; Description: "Add tdm to my PATH"
 
 [Icons]
-Name: "{group}\Tandem"; Filename: "{app}\Tandem.exe"
-Name: "{autodesktop}\Tandem"; Filename: "{app}\Tandem.exe"
+Name: "{group}\Tandem"; Filename: "{app}\Tandem.exe"; IconFilename: "{app}\tandem-g1.ico"; AppUserModelID: "io.tandem.downloads"
+Name: "{autodesktop}\Tandem"; Filename: "{app}\Tandem.exe"; IconFilename: "{app}\tandem-g1.ico"; AppUserModelID: "io.tandem.downloads"
 
 [Code]
 procedure UpdatePath(Adding: Boolean);
