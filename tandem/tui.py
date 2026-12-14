@@ -12,6 +12,7 @@ import webbrowser
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import (Button, Checkbox, DataTable, Footer, Header, Input, Label, Select,
@@ -417,12 +418,16 @@ class TandemTUI(App):
         screen = self.screen
         if isinstance(screen, ModalScreen):
             return
-        pages = screen.query_one("#pages", TabbedContent)
-        page = pages.active
-        if page not in self.tables:
+        try:
+            pages = screen.query_one("#pages", TabbedContent)
+            page = pages.active
+            if page not in self.tables:
+                return
+            table = pages.query_one(f"#{page}-table", DataTable)
+            status = pages.query_one("#queue-status", Static) if page == "queue" else None
+        except NoMatches:
+            # A refresh can start as Textual removes the screen's widgets.
             return
-        table = pages.query_one(f"#{page}-table", DataTable)
-        status = pages.query_one("#queue-status", Static) if page == "queue" else None
         data = await asyncio.to_thread(self.session.call, "tasks", {"history": page == "history"})
         if self.screen is not screen or not table.is_attached or pages.active != page:
             return

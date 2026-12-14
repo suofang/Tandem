@@ -87,6 +87,15 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(lambda: store.state(task) is None)
                 self.assertEqual(original.read_text(), "hello")
 
+    async def test_task_refresh_skips_a_detached_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = TandemTUI(Store(Path(tmp)))
+            async with app.run_test() as pilot:
+                await pilot.click("#--content-tab-history")
+                self.assertEqual(app.query_one("#pages", TabbedContent).active, "history")
+                await app.query_one("#history-table", DataTable).remove()
+                await app.update_tasks()
+
     async def until(self, predicate):
         for _ in range(75):
             if predicate():
